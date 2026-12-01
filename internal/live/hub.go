@@ -68,6 +68,67 @@ type View struct {
 	// series only fall; the chart leaves them out.
 	Paused     bool             `json:"paused,omitempty"`
 	RegionSwap map[string]int64 `json:"region_swap,omitempty"` // swapped-out bytes by mapping class (smaps; when any)
+	// Before: of Traced, what the heap scan at attach found allocated before it and not freed since (watch -inject),
+	// in all and by sub-system
+	Before         int64            `json:"before,omitempty"`
+	BeforeBySubsys map[string]int64 `json:"before_by_subsys,omitempty"`
+	// Leaks: what has grown steadily since attach (the leak report; recomputed every few seconds)
+	Leaks *LeakReport `json:"leaks,omitempty"`
+}
+
+// LeakReport lists stacks and sub-systems whose live memory has grown steadily over the history kept since attach
+// (a coarse per-stack series, thinned as it gets older), with what tells a leak from a cache or a busy period: how
+// steady the growth is, whether it levels off, how much of what was allocated was freed, how old the live memory
+// is, and which server counter it follows (bytes kept per event).
+type LeakReport struct {
+	Since   int64       `json:"since"`  // unix ms of the first point
+	Points  int         `json:"points"` // series points so far
+	StepS   int         `json:"step_s"` // seconds between points now
+	MinGrow int64       `json:"min_grow"`
+	Note    string      `json:"note,omitempty"` // why there is no verdict yet
+	Stacks  []LeakRow   `json:"stacks"`         // growing first (fastest first), then bounded ones
+	Areas   []LeakRow   `json:"areas"`          // the same per sub-system · area (no stack)
+	Server  *LeakSeries `json:"server,omitempty"`
+}
+
+type LeakRow struct {
+	Stack     []string `json:"stack,omitempty"` // root first, leaf-most frames only
+	Subsystem string   `json:"subsystem,omitempty"`
+	Area      string   `json:"area"`
+	LeakSeries
+	// Freed is the part of the bytes sampled since attach that was freed again (a leak: about 0)
+	Freed float64 `json:"freed"`
+	// Ages: live sampled bytes allocated < 1 min ago, 1-10 min, 10-60 min, longer (model.AgeBuckets)
+	Ages     []int64    `json:"ages,omitempty"`
+	PerEvent []PerEvent `json:"per_event,omitempty"`
+	// State: "growing" (a leak suspect), or "bounded" (a cache below its configured size: Note says which)
+	State string `json:"state"`
+	Note  string `json:"note,omitempty"`
+}
+
+// LeakSeries is a fitted series: Rate in bytes/s over the recent half of the history, R2 how well a straight line
+// fits it there (1 = perfectly steady), Growth over the whole history (or since Drop), Spark the series in KiB (at most 40 points).
+type LeakSeries struct {
+	Name   string  `json:"name,omitempty"`
+	Live   int64   `json:"live"`
+	Growth int64   `json:"growth"`
+	Rate   float64 `json:"rate"`
+	R2     float64 `json:"r2"`
+	Spark  []int64 `json:"spark,omitempty"`
+	// Drop: a sudden release of this much at DropAt (unix ms) before the regrowth Rate and R2 are fitted on
+	Drop   int64 `json:"drop,omitempty"`
+	DropAt int64 `json:"drop_at,omitempty"`
+}
+
+// PerEvent is a server counter the growth follows: Bytes kept per event (slope of live bytes over the counter), R
+// the correlation of the two series, RDiff that of their changes per point (meaningful only when the load varied;
+// Steady: the counter rose at an even rate, so any other steady counter fits as well).
+type PerEvent struct {
+	Counter string  `json:"counter"`
+	Bytes   float64 `json:"bytes"`
+	R       float64 `json:"r"`
+	RDiff   float64 `json:"r_diff"`
+	Steady  bool    `json:"steady,omitempty"`
 }
 
 // Len is the number of views kept.
@@ -96,7 +157,7 @@ const Detail = 120
 
 func (v *View) slim() {
 	// Arenas stay: one reading per 30 s or more, for the arenas panel at a selected time (ArenasAt)
-	v.Threads, v.Top, v.Growers, v.Faulters, v.Tracers, v.PFS, v.Heap = nil, nil, nil, nil, nil, nil, nil
+	v.Threads, v.Top, v.Growers, v.Faulters, v.Tracers, v.PFS, v.Heap, v.Leaks = nil, nil, nil, nil, nil, nil, nil, nil
 }
 
 func NewHub(capacity int) *Hub {

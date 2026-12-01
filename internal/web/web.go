@@ -5,10 +5,10 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp"
 	"io"
 	"io/fs"
 	"log"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -48,7 +48,7 @@ var metricNames = map[string]string{"live": "live heap bytes", "growth": "heap g
 	"range_net": "heap net change in time range", "range_faults": "page faults in time range"}
 
 // filter reads the drill-down filters shared by /stacks, /range and the exports.
-func filter(r *http.Request) agg.Filter {
+func filter(r *minihttp.Request) agg.Filter {
 	q := r.URL.Query()
 	tid, _ := strconv.Atoi(q.Get("tid"))
 	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
@@ -62,7 +62,7 @@ type exportOpts struct {
 }
 
 // export reads the Explore filters (metric, tid, role, subsys, view=flame|callers, wrappers=hide|show).
-func (s *Server) export(r *http.Request) (agg.Filter, exportOpts) {
+func (s *Server) export(r *minihttp.Request) (agg.Filter, exportOpts) {
 	q := r.URL.Query()
 	f := filter(r)
 	if f.Metric == "" {
@@ -102,11 +102,11 @@ func (s *Server) export(r *http.Request) (agg.Filter, exportOpts) {
 	return f, o
 }
 
-func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
+func (s *Server) Handler() minihttp.Handler {
+	mux := minihttp.NewServeMux()
 	sub, _ := fs.Sub(static, "static")
-	files := http.FileServer(http.FS(sub))
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	files := minihttp.FileServer(sub)
+	mux.HandleFunc("/", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
 			files.ServeHTTP(w, r)
 			return
@@ -114,13 +114,13 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(Index()) // index.html with the fonts inlined
 	})
-	mux.HandleFunc("/history", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/history", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.Hub.HistoryNoArenas())
 	})
-	mux.HandleFunc("/folded", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/folded", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Folded == nil {
-			http.Error(w, "not available in replay", http.StatusNotFound)
+			minihttp.Error(w, "not available in replay", minihttp.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain")
@@ -132,9 +132,9 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+o.file+`.folded"`)
 		Folded(w, s.Stacks(f), o.FlameOpts)
 	})
-	mux.HandleFunc("/pprof", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/pprof", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Stacks == nil {
-			http.Error(w, "not available in replay", http.StatusNotFound)
+			minihttp.Error(w, "not available in replay", minihttp.StatusNotFound)
 			return
 		}
 		f, o := s.export(r)
@@ -148,20 +148,27 @@ func (s *Server) Handler() http.Handler {
 			log.Printf("pprof export: %v", err)
 		}
 	})
-	mux.HandleFunc("/source", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/source", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		out := map[string]any{}
 		if s.Source != nil {
 			if loc, ok := s.Source(r.URL.Query().Get("f")); ok {
 				out["file"], out["line"], out["object"] = loc.File, loc.Line, loc.Object
 				out["links"] = s.Repos.Links(loc.Object, loc.File, loc.Line)
+				var also []map[string]any // other functions under the same frame name, defined elsewhere
+				for _, l := range loc.Also {
+					also = append(also, map[string]any{"file": l.File, "line": l.Line, "object": l.Object, "links": s.Repos.Links(l.Object, l.File, l.Line)})
+				}
+				if also != nil {
+					out["also"] = also
+				}
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(out)
 	})
-	mux.HandleFunc("/flame.svg", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/flame.svg", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Stacks == nil {
-			http.Error(w, "not available in replay", http.StatusNotFound)
+			minihttp.Error(w, "not available in replay", minihttp.StatusNotFound)
 			return
 		}
 		f, o := s.export(r)
@@ -171,18 +178,18 @@ func (s *Server) Handler() http.Handler {
 		}
 		FlameSVG(w, s.Stacks(f), o.FlameOpts)
 	})
-	mux.HandleFunc("/stacks", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/stacks", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Stacks == nil {
-			http.Error(w, "not available in replay", http.StatusNotFound)
+			minihttp.Error(w, "not available in replay", minihttp.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.Stacks(filter(r)))
 	})
-	mux.HandleFunc("/arenas", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
+	mux.HandleFunc("/arenas", func(w minihttp.ResponseWriter, r *minihttp.Request) {
+		if r.Method == minihttp.MethodPost {
 			if s.RefreshArenas == nil {
-				http.Error(w, "no per-arena source (needs libmhp over glibc malloc)", http.StatusNotFound)
+				minihttp.Error(w, "no per-arena source (needs libmhp over glibc malloc)", minihttp.StatusNotFound)
 				return
 			}
 			s.RefreshArenas()
@@ -195,14 +202,14 @@ func (s *Server) Handler() http.Handler {
 		}
 		json.NewEncoder(w).Encode(s.Hub.Arenas())
 	})
-	mux.HandleFunc("/peak.html", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/peak.html", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Peaks == nil {
-			http.Error(w, "peak copies are off (-peak off)", http.StatusNotFound)
+			minihttp.Error(w, "peak copies are off (-peak off)", minihttp.StatusNotFound)
 			return
 		}
 		s.Peaks.serve(w, r)
 	})
-	mux.HandleFunc("/peaks", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/peaks", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		out := []PeakCopy{}
 		if s.Peaks != nil {
 			out = append(out, s.Peaks.List()...)
@@ -211,15 +218,15 @@ func (s *Server) Handler() http.Handler {
 		json.NewEncoder(w).Encode(out)
 	})
 	mux.HandleFunc("/report.html", s.report)
-	mux.HandleFunc("/offline.html", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/offline.html", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Dump == nil || s.OfflinePage == nil {
-			http.Error(w, "no offline copy here", http.StatusNotFound)
+			minihttp.Error(w, "no offline copy here", minihttp.StatusNotFound)
 			return
 		}
 		t0 := time.Now()
 		sn, err := s.Snapshot()
 		if err != nil {
-			http.Error(w, err.Error(), 500)
+			minihttp.Error(w, err.Error(), 500)
 			return
 		}
 		host, _ := os.Hostname()
@@ -233,15 +240,15 @@ func (s *Server) Handler() http.Handler {
 		log.Printf("offline copy: %d views, %d ticks, %d stacks, %d source locations, %.1f MB in %v", s.Hub.Len(),
 			len(sn.Agg.Ticks), len(sn.Agg.Stacks), len(sn.Sources), float64(cw.n)/1e6, time.Since(t0).Round(time.Millisecond))
 	})
-	mux.HandleFunc("/range", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/range", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		if s.Range == nil {
-			http.Error(w, "not available in replay", http.StatusNotFound)
+			minihttp.Error(w, "not available in replay", minihttp.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(s.Range(filter(r)))
 	})
-	mux.HandleFunc("/meta", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/meta", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		meta := [][2]string{}
 		if s.Meta != nil {
 			meta = s.Meta()
@@ -249,7 +256,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(meta)
 	})
-	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/info", func(w minihttp.ResponseWriter, r *minihttp.Request) {
 		var v any = map[string]any{"tracer": s.Toggle != nil, "drilldown": s.Stacks != nil}
 		if s.Info != nil {
 			v = s.Info()
@@ -260,22 +267,22 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(v)
 	})
-	mux.HandleFunc("/tracer", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || s.Toggle == nil {
-			http.Error(w, "POST /tracer?on=0|1 with an attached tracer", http.StatusBadRequest)
+	mux.HandleFunc("/tracer", func(w minihttp.ResponseWriter, r *minihttp.Request) {
+		if r.Method != minihttp.MethodPost || s.Toggle == nil {
+			minihttp.Error(w, "POST /tracer?on=0|1 with an attached tracer", minihttp.StatusBadRequest)
 			return
 		}
 		on := r.URL.Query().Get("on") != "0"
 		if err := s.Toggle(on); err != nil {
-			http.Error(w, err.Error(), 500)
+			minihttp.Error(w, err.Error(), 500)
 			return
 		}
 		s.Hub.TracerPaused.Store(!on)
 	})
-	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
-		fl, ok := w.(http.Flusher)
+	mux.HandleFunc("/events", func(w minihttp.ResponseWriter, r *minihttp.Request) {
+		fl, ok := w.(minihttp.Flusher)
 		if !ok {
-			http.Error(w, "streaming unsupported", 500)
+			minihttp.Error(w, "streaming unsupported", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

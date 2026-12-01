@@ -5,8 +5,8 @@ import (
 
 	"bytes"
 	"fmt"
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp"
 	"html"
-	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -34,14 +34,14 @@ func signed(v int64) string {
 
 func by(v int64) string { return fmtValue(v, "bytes") }
 
-func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+func (s *Server) report(w minihttp.ResponseWriter, r *minihttp.Request) {
 	if s.Range == nil || s.Stacks == nil {
-		http.Error(w, "not available in replay", http.StatusNotFound)
+		minihttp.Error(w, "not available in replay", minihttp.StatusNotFound)
 		return
 	}
 	f := filter(r)
 	if f.From <= 0 || f.To <= f.From {
-		http.Error(w, "report needs from < to (unix ms)", http.StatusBadRequest)
+		minihttp.Error(w, "report needs from < to (unix ms)", minihttp.StatusBadRequest)
 		return
 	}
 	var meta [][2]string

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"compress/gzip"
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/agg"
 	"github.com/PrzemekMalkowski/mhp/internal/live"
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
+	"github.com/klauspost/compress/zstd"
 )
 
 // An offline copy is the UI page plus a Snapshot of everything its requests read: the view history (chart,
@@ -18,7 +18,7 @@ import (
 // locations of the frames. The page runs this package compiled to WebAssembly (cmd/mhpwasm) on the restored
 // state, so every query gives the same answer as the live mhp.
 
-const snapshotVersion = 1
+const snapshotVersion = 2 // 2: zstd instead of gzip (each page carries its own reader, so older pages still open)
 
 type Snapshot struct {
 	Version int
@@ -84,19 +84,27 @@ func (s *Server) finishSnapshot(sn *Snapshot, info map[string]any) (err error) {
 	return err
 }
 
+// Encode writes the snapshot as zstd-compressed gob. zstd's fastest level: the snapshot repeats itself from one tick
+// to the next over distances gzip's 32 KiB window cannot see, so it comes out 2-3x smaller than gzip -1 (more so
+// for long recordings) in about half the time. One encoder goroutine: copies are taken next to the traced process.
 func (sn *Snapshot) Encode(w io.Writer) error {
-	z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	z, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		return err
+	}
 	if err := gob.NewEncoder(z).Encode(sn); err != nil {
+		z.Close()
 		return err
 	}
 	return z.Close()
 }
 
 func DecodeSnapshot(r io.Reader) (*Snapshot, error) {
-	z, err := gzip.NewReader(r)
+	z, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
 	if err != nil {
 		return nil, err
 	}
+	defer z.Close()
 	var sn Snapshot
 	if err := gob.NewDecoder(z).Decode(&sn); err != nil {
 		return nil, err

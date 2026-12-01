@@ -2,7 +2,6 @@ package offline
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/base64"
 	"io"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/agg"
 	"github.com/PrzemekMalkowski/mhp/internal/live"
 	"github.com/PrzemekMalkowski/mhp/internal/web"
+	"github.com/klauspost/compress/zstd"
 )
 
 func TestPage(t *testing.T) {
@@ -27,11 +27,14 @@ func TestPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := page.String()
-	for _, want := range []string{"<title>mhp offline copy</title>", "<h1>mhp offline copy</h1>", "globalThis.Go", "mhpOffline",
-		"if(window.mhpOffline)return mhpOffline.download(url)", "const es=new EventSource('/events')"} {
+	for _, want := range []string{"<title>mhp offline copy</title>", "fzstd=f()", "fzstd.decompress(", "<h1>mhp offline copy</h1>", "globalThis.Go", "mhpOffline",
+		"if(window.mhpOffline)return mhpOffline.download(url)", "const es=new EventSource('/events')", `id="mhp-loading"`, "mhp-spin"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+	if strings.Index(p, `id="mhp-loading"`) > strings.Index(p, `id="mhp-wasm"`) {
+		t.Error("the loading overlay must come before the embedded blocks")
 	}
 	if strings.Index(p, "mhpOffline={") > strings.Index(p, "const $=") {
 		t.Error("boot script must run before the UI script")
@@ -47,7 +50,7 @@ func TestPage(t *testing.T) {
 		}
 		return b
 	}
-	z, err := gzip.NewReader(bytes.NewReader(blob("mhp-wasm")))
+	z, err := zstd.NewReader(bytes.NewReader(blob("mhp-wasm")))
 	if err != nil {
 		t.Fatal(err)
 	}

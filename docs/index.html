@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mhp example recordings</title>
-<meta name="description" content="Example recordings of mhp, the live memory profiler for MySQL, Percona Server and MariaDB: offline copies that open in the browser.">
+<meta name="description" content="Example recordings of mhp, the live memory profiler for MySQL, Percona Server, MariaDB and MongoDB: offline copies that open in the browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Antonio:wght@500;700&family=Azeret+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -46,14 +46,14 @@ footer a,.lead a{color:var(--acc)}
 <div class="wrap">
 <header>
  <h1><span>mhp</span> recordings</h1>
- <div class="tag">Example recordings of mhp, the live memory profiler for MySQL, Percona Server and MariaDB.</div>
+ <div class="tag">Example recordings of mhp, the live memory profiler for MySQL, Percona Server, MariaDB and MongoDB.</div>
  <button class="theme" id="theme"></button>
 </header>
 
 <h2>Offline copies</h2>
 <p class="lead">Each one is the whole mhp UI with everything it kept, in one file: select time ranges on the chart,
 explore flame graphs, callers and call trees, check the glibc arenas, or export reports. It runs mhp's own code as
-WebAssembly, so it needs no server. Files are 6–14 MB; give them a few seconds to load.</p>
+WebAssembly, so it needs no server. Files are 3.6–14 MB; give them a few seconds to load.</p>
 <div class="grid">
  <a class="card" href="reports/mhp-offline-ps9.7.2-airportdb-glibc.html">
   <h3>Percona Server 9.7 · airportdb</h3>
@@ -78,6 +78,13 @@ WebAssembly, so it needs no server. Files are 6–14 MB; give them a few seconds
   <h3>MyRocks blob workload · jemalloc</h3>
   <p>The same workload on jemalloc: about the same live memory, 12.5 GiB RSS.</p>
   <div class="meta"><span>Percona Server 8.4.11</span><span>jemalloc</span></div>
+ </a>
+ <a class="card" href="reports/mhp-leak1h-psmdb-8.3.17-5-SERVER-135020.html">
+  <h3>Percona Server for MongoDB 8.3 · leak</h3>
+  <p>One hour on a secondary of a sharded cluster, with fast awaitable <code>hello</code> exhaust streams to speed up
+  upstream bug SERVER-135020. Memory outside the WiredTiger cache grows 558 MiB/h, and the Leak suspects panel finds
+  why: <code>CancellationSource</code> children under <code>AsyncDBClient::_withCancellation</code>, none of them freed.</p>
+  <div class="meta"><span>PSMDB 8.3.17-5</span><span>mhp watch</span><span>tcmalloc samples</span><span class="hl">memory leak</span></div>
  </a>
 </div>
 

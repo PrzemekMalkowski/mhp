@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,7 +27,7 @@ import (
 //
 // Each copy is the full offline copy (history, stacks, timeline, the latest malloc_info; a fresh one is asked for at
 // the same time, for the next copy and the live UI, since waiting for it could miss the moment) kept
-// gzipped in memory and served at /peak.html?kind=..., and written to Dir as HTML when Dir is set.
+// compressed in memory and served at /peak.html?kind=..., and written to Dir as HTML when Dir is set.
 type Peaks struct {
 	Srv       *Server
 	Dir       string        // also write each copy here ("" = memory only)
@@ -48,7 +48,7 @@ type PeakCopy struct {
 	T      int64  `json:"t"`   // view time the copy was taken at, unix ms
 	RSS    int64  `json:"rss"` // RSS then
 	Limit  int64  `json:"limit,omitempty"`
-	Bytes  int    `json:"bytes"` // snapshot size (gzipped)
+	Bytes  int    `json:"bytes"` // snapshot size (compressed)
 	File   string `json:"file,omitempty"`
 	Reason string `json:"reason"`
 	snap   []byte
@@ -227,7 +227,7 @@ func (p *Peaks) List() []PeakCopy {
 }
 
 // serve answers /peak.html?kind=peak|cgroup (the page) and /peaks (the list).
-func (p *Peaks) serve(w http.ResponseWriter, r *http.Request) {
+func (p *Peaks) serve(w minihttp.ResponseWriter, r *minihttp.Request) {
 	kind := r.URL.Query().Get("kind")
 	if kind == "" {
 		kind = "peak"
@@ -236,7 +236,7 @@ func (p *Peaks) serve(w http.ResponseWriter, r *http.Request) {
 	c := p.copies[kind]
 	p.mu.Unlock()
 	if c == nil {
-		http.Error(w, "no "+kind+" copy taken yet", http.StatusNotFound)
+		minihttp.Error(w, "no "+kind+" copy taken yet", minihttp.StatusNotFound)
 		return
 	}
 	host, _ := os.Hostname()

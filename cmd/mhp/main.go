@@ -1,4 +1,4 @@
-// mhp: Multi-dimensional Heap Profiler, a live memory profiler for mysqld.
+// mhp: Multi-dimensional Heap Profiler, a live memory profiler for mysqld, mariadbd and mongod.
 package main
 
 import (
@@ -29,6 +29,7 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/ebpf"
 	"github.com/PrzemekMalkowski/mhp/internal/inject"
 	"github.com/PrzemekMalkowski/mhp/internal/live"
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp/nethttp"
 	"github.com/PrzemekMalkowski/mhp/internal/model"
 	"github.com/PrzemekMalkowski/mhp/internal/offline"
 	"github.com/PrzemekMalkowski/mhp/internal/perf"
@@ -43,10 +44,10 @@ import (
 )
 
 // Version is mhp's version, shown by "mhp version", in the UI's Context tab and in reports.
-var Version = "0.1.8" // set from the git tag by release builds: -ldflags "-X main.Version=..."
+var Version = "0.2.1" // set from the git tag by release builds: -ldflags "-X main.Version=..."
 
 func usage() {
-	fmt.Fprint(os.Stderr, `mhp `+Version+`: Multi-dimensional Heap Profiler
+	fmt.Fprint(os.Stderr, `mhp `+Version+`: Multi-dimensional Heap Profiler (MySQL, MariaDB, MongoDB)
 
 usage: mhp <command> [flags]
   watch -pid N          live view of a running process: /proc always; allocation stacks too
@@ -54,16 +55,20 @@ usage: mhp <command> [flags]
                         else from the eBPF tracer (root)
   watch -pid N -inject  load libmhp.so into the running process (root, ptrace) and sample its
                         allocations like a preload would; undone when mhp stops. Works on glibc
-                        malloc and on a preloaded jemalloc / tcmalloc
+                        malloc and on a preloaded jemalloc / tcmalloc. First (-scan-heap, on by
+                        default; glibc) it walks the heap for what was allocated before attach
   run [flags] -- CMD..  launch CMD under libmhp.so (full allocation tracing from the start);
                         -malloc-lib jemalloc|tcmalloc|PATH preloads that allocator under it
+  MongoDB (mongod 8.0+, told from the process): watch and run read tcmalloc's own allocation samples
+                        instead (watch switches sampling on through the server: -mongo-uri, -mongo-sampling),
+                        and the cross-check is serverStatus
   demo                  synthetic MySQL-like workload, to try the UI
   replay FILE           replay a recording made with -record
   import [-o OUT.html] [-root DIR] FILE
                         load a heap profile written by jemalloc (MALLOC_CONF=prof:true, jeprof.*.heap) or
                         tcmalloc (HEAPPROFILE=..., *.heap) and explore it in the UI, or write an offline copy
   version               print the version
-flags: -addr 0.0.0.0:8080  -record FILE  -rules FILE  -growth 60  -interval 1s  -retention 10m  -timeline 1048576
+flags: -addr 127.0.0.1:8080  -allow-host NAME,..  -record FILE  -rules FILE  -growth 60  -interval 1s  -retention 10m  -timeline 1048576
        -shim auto|off (watch)  -lib PATH (run, watch -inject)  -sample-bytes N
        -ebpf auto|on|off      eBPF uprobe heap stacks when there is no libmhp ring (watch; root, uprobe_multi + BTF)
        -arenas 30s (glibc per-arena malloc_info; 0 = off)  -peak on|off  -peak-dir DIR  -peak-cgroup 90
@@ -83,7 +88,8 @@ func main() {
 		return
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	addr := fs.String("addr", "0.0.0.0:8080", "listen address")
+	addr := fs.String("addr", "127.0.0.1:8080", "listen address (the UI has no login: 0.0.0.0:8080 serves every interface)")
+	allowHost := fs.String("allow-host", "", "extra host names the UI may be opened under (','-separated); IP addresses, localhost and this machine's name always work")
 	record := fs.String("record", "", "write views to this JSONL file")
 	rules := fs.String("rules", "", "sub-system rules JSON (default: built-in MySQL rules)")
 	growth := fs.Int("growth", 60, "growth window in seconds")
@@ -97,11 +103,17 @@ func main() {
 	lib := fs.String("lib", "", "path to libmhp.so (run, watch -inject; default: next to the mhp binary)")
 	mallocLibFlag := fs.String("malloc-lib", "", "run: allocator to preload under libmhp: jemalloc, tcmalloc or a library path (default: glibc malloc)")
 	injectLib := fs.Bool("inject", false, "watch: load libmhp.so into the running target (root, ptrace; glibc, or preloaded jemalloc / tcmalloc) instead of eBPF")
+	scanHeap := fs.Bool("scan-heap", true, "watch -inject: first walk the target's glibc heap for what it allocated before attach, labelled\n"+
+		"by the Performance Schema instrument in MySQL's allocator headers (no stacks); -scan-heap=false skips it")
 	sampleBytes := fs.Int64("sample-bytes", 256<<10, "mean bytes between sampled allocations")
 	faults := fs.String("faults", "auto", "perf page-fault sampling: auto|on|off")
 	faultPeriod := fs.Uint64("fault-period", 1, "sample every Nth page fault (perf)")
 	faultSrc := fs.String("fault-src", "auto", "page-fault stacks from: auto (bpf, else perf)|bpf|perf")
-	pfsMode := fs.String("pfs", "auto", "Performance Schema cross-check via the mysql CLI: auto|off")
+	pfsMode := fs.String("pfs", "auto", "server cross-check: Performance Schema via the mysql CLI, or MongoDB serverStatus: auto|off")
+	mongoURI := fs.String("mongo-uri", "", "MongoDB: where and as whom to connect: mongodb://[USER[:PASSWORD]@]HOST:PORT/[?authSource=DB] or a socket path\n"+
+		"(default: mongod's own socket or port, no user; asked for on a terminal when refused)")
+	mongoSampling := fs.Bool("mongo-sampling", true, "MongoDB: switch tcmalloc's allocation sampling on at attach when it is off (setParameter\n"+
+		"heapProfilingSampleIntervalBytes=-sample-bytes), and off again when mhp stops")
 	mysqlArgs := fs.String("mysql-args", "", "extra mysql client args for -pfs (e.g. \"-uroot -S /run/mysqld/mysqld.sock\")")
 	srcVersion := fs.String("source-version", "", "server version for source links when it cannot be read from the binary: X.Y.Z, percona-X.Y.Z-R, mariadb-X.Y.Z")
 	pfsEvery := fs.Duration("pfs-interval", 5*time.Second, "Performance Schema poll interval")
@@ -157,8 +169,8 @@ func main() {
 		go recorder(ctx, hub, *record)
 	}
 
-	newAgg := func() *agg.Agg {
-		cls, err := classify.New(*rules)
+	newAgg := func(flavor string) *agg.Agg {
+		cls, err := classify.NewFor(*rules, flavor)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -181,18 +193,36 @@ func main() {
 
 	switch cmd {
 	case "demo":
-		a := newAgg()
+		a := newAgg("")
 		pipeline(ctx, stop, a, hub, *interval, &sim.Source{Interval: 500 * time.Millisecond})
 	case "watch":
 		if *pid == 0 {
 			usage()
 		}
-		a := newAgg()
+		flavor := flavorOf(*pid)
+		a := newAgg(flavor)
 		sy := sym.New(*pid)
 		pf := procfs.New(*pid, *interval, *smaps)
 		info["smaps"] = smapsInfo(pf)
 		srcs := []model.Source{pf}
-		if *injectLib {
+		var server []model.Source // the server's own accounting, for the cross-check
+		if flavor == flavorMongoDB {
+			if *injectLib {
+				log.Printf("-inject does not apply to mongod: its tcmalloc is linked into the binary, where libmhp cannot redirect calls; reading tcmalloc's own samples instead")
+			}
+			tr, rest, restore := mongoSources(*pid, mongoOpts{uri: *mongoURI, sampling: *mongoSampling, sampleBytes: *sampleBytes,
+				pfsMode: *pfsMode, every: *pfsEvery, interval: *interval}, sy, a.Subsystem, srv, info)
+			atExit = append(atExit, restore)
+			if tr != nil {
+				srcs = append(srcs, tr)
+			}
+			server = rest
+		} else if *injectLib {
+			if *scanHeap {
+				if hs := scanBefore(*pid, info); hs != nil {
+					srcs = append(srcs, hs)
+				}
+			}
 			s, undo, err := injectShim(*pid, *lib, *sampleBytes, sy, a.Subsystem, srv, info)
 			if err != nil {
 				log.Fatal(err)
@@ -219,7 +249,7 @@ func main() {
 				log.Printf("ignoring %s: pid %d does not map it (left by an earlier process)", shim.RingPath(*pid), *pid)
 			}
 		}
-		if len(srcs) == 1 {
+		if len(srcs) == 1 && flavor != flavorMongoDB || len(srcs) == 1 && *ebpfMode == "on" {
 			if e := attachEBPF(*ebpfMode, *pid, uint64(*sampleBytes), sy, a.Subsystem, srv, info); e != nil {
 				srcs = append(srcs, e)
 			} else {
@@ -234,14 +264,23 @@ func main() {
 		info["symbols"] = sy.Sources
 		sourceLinks(srv, sy, *pid, *srcVersion, srcMaps)
 		srv.Meta = reportMeta(info, srv, *pid, *sampleBytes, *retention)
-		srcs = append(srcs, pfsSource(*pfsMode, *pid, *mysqlArgs, *pfsEvery)...)
+		if flavor == flavorMongoDB {
+			srcs = append(srcs, server...)
+		} else {
+			srcs = append(srcs, pfsSource(*pfsMode, *pid, *mysqlArgs, *pfsEvery)...)
+		}
 		startPeaks(ctx, srv, *peakMode, *peakDir, *peakCgroup, *pid)
 		pipeline(ctx, stop, a, hub, *interval, srcs...)
 	case "run":
 		if fs.NArg() < 1 {
 			usage()
 		}
-		child, err := launch(*lib, *mallocLibFlag, *sampleBytes, fs.Args())
+		flavor := flavorOfName(fs.Arg(0))
+		argv, fromStart := fs.Args(), false
+		if flavor == flavorMongoDB {
+			argv, fromStart = mongoRunArgs(argv, *sampleBytes)
+		}
+		child, err := launch(*lib, *mallocLibFlag, *sampleBytes, argv, flavor == flavorMongoDB)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -266,17 +305,32 @@ func main() {
 				child.Process.Signal(syscall.SIGTERM)
 			}
 		}()
-		a := newAgg()
+		a := newAgg(flavor)
 		cpid := child.Process.Pid
 		sy := sym.New(cpid)
-		s, err := attachShim(cpid, true, false, sy, a.Subsystem, srv, info)
-		if err != nil {
-			child.Process.Kill()
-			log.Fatal(err)
-		}
 		pf := procfs.New(cpid, *interval, *smaps)
 		info["smaps"] = smapsInfo(pf)
-		srcs := []model.Source{pf, s}
+		srcs := []model.Source{pf}
+		var server []model.Source
+		if flavor == flavorMongoDB {
+			waitExec(cpid, fs.Arg(0))
+			tr, rest, restore := mongoSources(cpid, mongoOpts{uri: *mongoURI, sampling: *mongoSampling, sampleBytes: *sampleBytes,
+				pfsMode: *pfsMode, every: *pfsEvery, interval: *interval, fromStart: fromStart}, sy, a.Subsystem, srv, info)
+			atExit = append(atExit, restore)
+			if tr == nil {
+				child.Process.Kill()
+				log.Fatal("cannot read tcmalloc's samples in the started mongod")
+			}
+			srcs, server = append(srcs, tr), rest
+		} else {
+			s, err := attachShim(cpid, true, false, sy, a.Subsystem, srv, info)
+			if err != nil {
+				child.Process.Kill()
+				log.Fatal(err)
+			}
+			srcs = append(srcs, s)
+			server = pfsSource(*pfsMode, cpid, *mysqlArgs, *pfsEvery)
+		}
 		if f := attachFaults(*faults, *faultSrc, cpid, *faultPeriod, sy, info); f != nil {
 			srcs = append(srcs, f)
 		}
@@ -285,14 +339,14 @@ func main() {
 		info["symbols"] = sy.Sources
 		sourceLinks(srv, sy, cpid, *srcVersion, srcMaps)
 		srv.Meta = reportMeta(info, srv, cpid, *sampleBytes, *retention)
-		srcs = append(srcs, pfsSource(*pfsMode, cpid, *mysqlArgs, *pfsEvery)...)
+		srcs = append(srcs, server...)
 		startPeaks(ctx, srv, *peakMode, *peakDir, *peakCgroup, cpid)
 		pipeline(ctx, stop, a, hub, *interval, srcs...)
 	case "import":
 		if fs.NArg() < 1 {
 			usage()
 		}
-		a := newAgg()
+		a := newAgg("")
 		if err := importProfile(a, hub, srv, info, fs.Arg(0), *importRoot, *srcVersion, srcMaps); err != nil {
 			log.Fatal(err)
 		}
@@ -311,7 +365,7 @@ func main() {
 		usage()
 	}
 
-	hs := &http.Server{Addr: *addr, Handler: srv.Handler()}
+	hs := &http.Server{Addr: *addr, Handler: guard(nethttp.Handler(srv.Handler()), strings.Split(*allowHost, ","))}
 	go func() { <-ctx.Done(); hs.Close() }()
 	log.Printf("mhp %s: UI on http://%s", cmd, *addr)
 	if err := hs.Serve(ln); err != nil && ctx.Err() == nil {
@@ -471,6 +525,9 @@ func injectShim(pid int, lib string, sampleBytes int64, sy *sym.Symbolizer, area
 		return nil, nil, err
 	}
 	info["injected"] = true
+	if _, ok := info["heap_scan"]; ok {
+		info["heap_src"] = "libmhp injected (since attach; heap scan at attach for what was allocated before)"
+	}
 	return s, undo, nil
 }
 
@@ -545,13 +602,14 @@ func pfsSource(mode string, pid int, args string, every time.Duration) []model.S
 		log.Print("no mysql client in PATH: Performance Schema cross-check off")
 		return nil
 	}
-	return []model.Source{&pfs.Source{Args: strings.Fields(args), Interval: every, PID: pid, Ask: askCredentials()}}
+	return []model.Source{&pfs.Source{Args: strings.Fields(args), Interval: every, PID: pid, Ask: askCredentialsFor("MySQL")}}
 }
 
-// askCredentials asks on mhp's terminal for the user and password the server cross-check connects with, when
+// askCredentialsFor asks on mhp's terminal for the user and password the server cross-check connects with, when
 // the server refuses the default ones; nil when stdin is not a terminal. The password is not echoed and not kept
-// anywhere but in memory (the mysql client reads it from a pipe).
-func askCredentials() pfs.Ask {
+// anywhere but in memory (the mysql client reads it from a pipe; the MongoDB client uses it for SCRAM).
+// server is "MySQL" or "MongoDB".
+func askCredentialsFor(server string) pfs.Ask {
 	fd := int(os.Stdin.Fd())
 	if _, err := unix.IoctlGetTermios(fd, unix.TCGETS); err != nil {
 		return nil
@@ -561,8 +619,12 @@ func askCredentials() pfs.Ask {
 	return func(ctx context.Context, why string) (string, string, bool) {
 		mu.Lock()
 		defer mu.Unlock()
+		what := "read Performance Schema / Memory_used"
+		if server == "MongoDB" {
+			what = "read serverStatus and switch tcmalloc sampling on"
+		}
 		fmt.Fprintf(os.Stderr, "\nmhp: the server refused the connection for its memory cross-check:\n  %s\n"+
-			"Enter a user and password to read Performance Schema / Memory_used with (empty user: skip).\n", why)
+			"Enter a user and password to %s with (empty user: skip).\n", why, what)
 		type line struct {
 			s  string
 			ok bool
@@ -580,7 +642,7 @@ func askCredentials() pfs.Ask {
 				return line{}
 			}
 		}
-		fmt.Fprint(os.Stderr, "MySQL user: ")
+		fmt.Fprint(os.Stderr, server+" user: ")
 		u := read()
 		if !u.ok || u.s == "" {
 			fmt.Fprintln(os.Stderr, "skipped: no server cross-check")
@@ -639,7 +701,17 @@ func attachFaults(mode, src string, pid int, period uint64, sy *sym.Symbolizer, 
 
 // launch starts argv with libmhp preloaded, ahead of mallocLib (jemalloc, tcmalloc or a path; "" = glibc malloc)
 // and of whatever LD_PRELOAD mhp itself was started with.
-func launch(lib, mallocLib string, sampleBytes int64, argv []string) (*exec.Cmd, error) {
+func launch(lib, mallocLib string, sampleBytes int64, argv []string, noPreload bool) (*exec.Cmd, error) {
+	if noPreload { // mongod: its tcmalloc is linked in and samples by itself (see mongoRunArgs)
+		c := exec.Command(argv[0], argv[1:]...)
+		c.Stdout, c.Stderr, c.Stdin = os.Stdout, os.Stderr, nil
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := c.Start(); err != nil {
+			return nil, err
+		}
+		log.Printf("started %s (pid %d), tcmalloc sampling from the start", strings.Join(argv, " "), c.Process.Pid)
+		return c, nil
+	}
 	if lib == "" {
 		exe, _ := os.Executable()
 		lib = filepath.Join(filepath.Dir(exe), "libmhp.so")
@@ -810,7 +882,10 @@ func reportMeta(info map[string]any, srv *web.Server, pid int, sampleBytes int64
 			if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil {
 				exe = strings.TrimSuffix(exe, " (deleted)")
 				banner, id := web.BuildInfo(fmt.Sprintf("/proc/%d/root%s", pid, exe))
-				server := srv.Repos.String()
+				server := ""
+				if srv.Repos != nil {
+					server = srv.Repos.String()
+				}
 				if banner != "" {
 					server += ", " + banner
 				}
@@ -822,7 +897,7 @@ func reportMeta(info map[string]any, srv *web.Server, pid int, sampleBytes int64
 			}
 			if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
 				static = append(static, [2]string{"Server process", fmt.Sprintf("pid %d: %s", pid,
-					strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " ")))})
+					strings.Join(redactArgs(strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")), " "))})
 			}
 			if m := mallocLib(pid); m != "" {
 				static = append(static, [2]string{"Memory allocator", m})
@@ -835,9 +910,25 @@ func reportMeta(info map[string]any, srv *web.Server, pid int, sampleBytes int64
 			}
 		})
 		out := append([][2]string(nil), static...)
-		str := func(k string) string { v, _ := info[k].(string); return v }
+		str := func(k string) string {
+			switch v := info[k].(type) {
+			case string:
+				return v
+			case func() string:
+				return v()
+			}
+			return ""
+		}
+		for i := range out { // MongoDB: the version comes from the server (buildInfo)
+			if out[i][0] == "Server" && strings.TrimLeft(out[i][1], ", ") == "" {
+				out[i][1] = str("server_version")
+			}
+		}
 		if h := str("heap_src"); h != "" {
 			out = append(out, [2]string{"Heap tracing", h}, [2]string{"Sampling", fmt.Sprintf("%d KiB", sampleBytes>>10)})
+		}
+		if f, ok := info["heap_scan"].(func() string); ok {
+			out = append(out, [2]string{"Heap scan at attach", f()})
 		}
 		faults := str("fault_scope")
 		if faults == "" {
@@ -882,6 +973,9 @@ func mallocLib(pid int) string {
 		}
 	}
 	out := alloc
+	if flavorOf(pid) == flavorMongoDB && alloc == "" {
+		return "Google tcmalloc, linked into the server binary (per-thread or per-CPU caches; see serverStatus().tcmalloc)"
+	}
 	if (out == "" || shim.AllocKind(pid) == "glibc") && libc != "" {
 		out = "glibc malloc (ptmalloc2), "
 		if v := glibcVersion(fmt.Sprintf("/proc/%d/root%s", pid, libc)); v != "" {

@@ -44,6 +44,7 @@ type entKey struct {
 type entry struct {
 	live     int64 // heap: live bytes; fault: cumulative faulted bytes
 	allocCum int64
+	freeCum  int64
 	mark     [marks]int64 // ring of past live values, oldest at markPos
 }
 
@@ -91,6 +92,7 @@ type Agg struct {
 	arenas     *model.ArenaStats
 	hasTrace   bool // heap tracer (libmhp / eBPF) seen
 	hasFaults  bool // perf fault sampler seen
+	hasBefore  bool // heap scan at attach seen (model.KindBefore)
 	winAlloc   int64
 	winFree    int64
 	winFault   int64
@@ -108,6 +110,9 @@ type Agg struct {
 	dropped   int64            // end (unix ms) of the newest tick dropped from frames; 0 = the timeline is complete
 	run       map[string]int64 // heap live per area ("" = all) in ingest order (unaffected by prune)
 	peak      map[string]int64 // highest run (or tracer-reported peak) per area since the last snapshot
+
+	leaks leakHist                                 // per-stack series since attach, for the leak report
+	ages  map[int][len(model.AgeBuckets) + 1]int64 // live sampled bytes by age, by stack (latest tracer report)
 }
 
 // Stats reports the aggregator's own size, for /info.
@@ -198,6 +203,9 @@ func (a *Agg) Ingest(t model.Tick) {
 	if t.Arenas != nil {
 		a.arenas = t.Arenas
 	}
+	if t.Ages != nil {
+		a.setAges(t.Ages)
+	}
 	if t.Threads != nil {
 		seen := make(map[int]bool, len(t.Threads))
 		for _, ts := range t.Threads {
@@ -228,22 +236,32 @@ func (a *Agg) Ingest(t model.Tick) {
 		cand[area] = a.run[area] + r
 	}
 	for _, d := range t.Allocs {
-		key := strings.Join(d.Stack, "\x00")
-		sid, ok := a.stackIDs[key]
-		if !ok {
-			sid = len(a.stacks)
-			a.stackIDs[key] = sid
-			sub := a.cls.Subsystem(d.Stack)
-			a.stacks = append(a.stacks, stackInfo{frames: d.Stack, subsys: sub, area: a.cls.Full(d.Stack, sub)})
-		}
+		sid := a.sid(d.Stack)
 		ek := entKey{sid, d.TID, d.Kind}
 		e := a.entries[ek]
+		if d.Kind == model.KindBefore { // found at attach: live, never allocated in a range (see model.KindBefore)
+			if e == nil {
+				e = &entry{live: d.Alloc - d.Free}
+				for i := range e.mark {
+					e.mark[i] = e.live // growth starts at zero: frees only
+				}
+				a.entries[ek] = e
+			} else {
+				e.live += d.Alloc - d.Free
+			}
+			if th := a.thread(d.TID); d.Thread != "" && th.comm == "?" {
+				th.comm, th.role = d.Thread, d.Thread
+			}
+			a.hasBefore = true
+			continue
+		}
 		if e == nil {
 			e = &entry{}
 			a.entries[ek] = e
 		}
 		e.live += d.Alloc - d.Free
 		e.allocCum += d.Alloc
+		e.freeCum += d.Free
 		r := a.cur[ek]
 		if r == nil {
 			r = &rangeRec{k: ek}
@@ -315,6 +333,9 @@ func (a *Agg) Snapshot(now time.Time) live.View {
 		FaultRate: int64(float64(a.winFault) / secs), PFS: a.pfs, Heap: a.heap,
 		Arenas: a.arenas, // only in the first view after a new malloc_info (the UI keeps the latest)
 	}
+	if a.hasBefore {
+		v.BeforeBySubsys = map[string]int64{}
+	}
 	a.arenas = nil
 	a.winAlloc, a.winFree, a.winFault = 0, 0, 0
 	for _, ts := range a.tracers {
@@ -361,6 +382,10 @@ func (a *Agg) Snapshot(now time.Time) live.View {
 			continue
 		}
 		v.Traced += e.live
+		if k.kind == model.KindBefore {
+			v.Before += e.live
+			v.BeforeBySubsys[a.stacks[k.sid].subsys] += e.live
+		}
 		v.BySubsys[a.stacks[k.sid].subsys] += e.live
 		v.ByArea[a.stacks[k.sid].area] += e.live
 		ps := perStack[k.sid]
@@ -380,6 +405,13 @@ func (a *Agg) Snapshot(now time.Time) live.View {
 	}
 	if a.hasTrace && a.proc != nil {
 		v.Gap = a.proc.Anon - v.Traced
+	}
+	if a.hasTrace {
+		lives := make(map[int]int64, len(perStack))
+		for sid, s := range perStack {
+			lives[sid] = s.live
+		}
+		v.Leaks = a.leakSample(now, lives, v.Traced)
 	}
 	if a.hasTrace {
 		v.TracedPeak = v.Traced
@@ -811,7 +843,7 @@ func (a *Agg) Stacks(f Filter) []WeightedStack {
 		kind = model.KindFault
 	}
 	for k, e := range a.entries {
-		if k.kind != kind {
+		if (k.kind == model.KindFault) != (kind == model.KindFault) { // heap metrics include what the scan found
 			continue
 		}
 		if !a.match(f, k) {
@@ -841,7 +873,7 @@ func (a *Agg) Folded() string {
 	defer a.mu.Unlock()
 	var b strings.Builder
 	for k, e := range a.entries {
-		if e.live <= 0 || k.kind != model.KindHeap {
+		if e.live <= 0 || k.kind == model.KindFault {
 			continue
 		}
 		role := "?"

@@ -107,8 +107,14 @@ var defaultAreas = []Rule{
 
 // New builds a classifier; rulesFile may be "" for the built-in MySQL rules.
 // A rules file is a JSON array of {"match": regex, "subsystem": name} replacing the defaults.
-func New(rulesFile string) (*Classifier, error) {
-	rules := append(append([]Rule(nil), defaultRules...), defaultAreas...)
+func New(rulesFile string) (*Classifier, error) { return NewFor(rulesFile, "") }
+
+// NewFor builds a classifier for a server flavor: "mongodb" (mongod), else MySQL / MariaDB.
+func NewFor(rulesFile, flavor string) (*Classifier, error) {
+	rules, skip := append(append([]Rule(nil), defaultRules...), defaultAreas...), defaultSkip
+	if flavor == "mongodb" {
+		rules, skip = mongoDefaults(), mongoSkip
+	}
 	if rulesFile != "" {
 		b, err := os.ReadFile(rulesFile)
 		if err != nil {
@@ -119,7 +125,7 @@ func New(rulesFile string) (*Classifier, error) {
 			return nil, fmt.Errorf("%s: %w", rulesFile, err)
 		}
 	}
-	c := &Classifier{skip: regexp.MustCompile(defaultSkip), areas: map[string][]Rule{}}
+	c := &Classifier{skip: regexp.MustCompile(skip), areas: map[string][]Rule{}}
 	for _, r := range rules {
 		re, err := regexp.Compile(r.Match)
 		if err != nil {
@@ -144,6 +150,10 @@ func New(rulesFile string) (*Classifier, error) {
 // from the leaf up, skipping allocator wrapper frames, and the first frame matching a rule decides. Unsymbolized
 // "module+0xoffset" frames are matched by Module rules only.
 func (c *Classifier) Subsystem(stack []string) string {
+	if IsBefore(stack) {
+		s, _ := beforeArea(stack)
+		return s
+	}
 	for _, r := range c.rules {
 		if r.Anywhere {
 			for _, f := range stack {
@@ -172,6 +182,10 @@ func (c *Classifier) Subsystem(stack []string) string {
 // none matched. Context (Anywhere) rules first, in order; then the frame nearest the allocation that any other rule
 // of the sub-system matches.
 func (c *Classifier) Area(stack []string, subsys string) string {
+	if IsBefore(stack) {
+		_, a := beforeArea(stack)
+		return a
+	}
 	rules := c.areas[subsys]
 	if len(rules) == 0 {
 		return ""

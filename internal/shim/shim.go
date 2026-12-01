@@ -270,6 +270,7 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 		}}
 		t.Allocs = acc.Deltas()
 		t.PeakRise, t.AreaRise = s.tr.TakePeak()
+		t.Ages = s.tr.AgesDue(t.T)
 		if s.StatsEvery > 0 {
 			if seq := atomic.LoadUint64(s.u64(offStatSeq)); seq != seenSeq {
 				seenSeq = seq

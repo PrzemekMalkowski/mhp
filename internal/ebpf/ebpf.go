@@ -283,6 +283,7 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 			Backlog: uint64(s.rd.AvailableBytes() / track.SlotSize), SampleRate: s.SampleBytes, LivePtrs: s.tr.Live(),
 		}}
 		t.PeakRise, t.AreaRise = s.tr.TakePeak()
+		t.Ages = s.tr.AgesDue(t.T)
 		select {
 		case out <- t:
 		case <-ctx.Done():

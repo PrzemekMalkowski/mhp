@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/PrzemekMalkowski/mhp/internal/model"
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
@@ -26,18 +27,26 @@ type live struct {
 	key    string // stack key
 	tid    int
 	weight int64
+	at     int64 // allocated, unix s
 }
 
 type region struct {
 	start, len uint64
 	key        string
 	tid        int
+	at         int64
 }
+
+// AgeEvery is how often tracers report the age of their live samples (Tick.Ages).
+const AgeEvery = 10 * time.Second
 
 type Tracker struct {
 	PID  int
 	Sym  *sym.Symbolizer
 	Area func(stack []string) string // optional: sub-system of a stack, for per-area peaks
+	// At, when set, is the allocation time of the events applied next (tcmalloc records it); else the time they
+	// are read is used.
+	At time.Time
 
 	ptrs    map[uint64]live
 	regions map[uint64]*region
@@ -47,6 +56,7 @@ type Tracker struct {
 	cur, base, hi int64 // running live total in event order; its value and maximum since TakePeak
 	areas         map[string]*areaRun
 	areaOf        map[string]*areaRun // stack key -> its area's counters
+	lastAges      time.Time
 }
 
 type areaRun struct{ cur, base, hi int64 }
@@ -163,13 +173,17 @@ func (t *Tracker) Event(b []byte, acc Acc) {
 		depth = MaxDepth
 	}
 	raw := b[48 : 48+8*depth]
+	at := t.At.Unix()
+	if t.At.IsZero() {
+		at = time.Now().Unix()
+	}
 	switch typ {
 	case EvAlloc:
 		key := t.stack(raw, false)
 		if old, ok := t.ptrs[ptr]; ok { // missed free (e.g. table probe limit): retire the old one
 			t.add(acc, old.key, old.tid, 0, old.weight, 0)
 		}
-		t.ptrs[ptr] = live{key: key, tid: tid, weight: weight}
+		t.ptrs[ptr] = live{key: key, tid: tid, weight: weight, at: at}
 		t.add(acc, key, tid, weight, 0, int64(size))
 	case EvFree:
 		if l, ok := t.ptrs[ptr]; ok {
@@ -179,7 +193,7 @@ func (t *Tracker) Event(b []byte, acc Acc) {
 	case EvMmap:
 		key := t.stack(raw, true)
 		t.unmap(ptr, size, acc) // MAP_FIXED over an existing tracked range
-		t.regions[ptr] = &region{start: ptr, len: size, key: key, tid: tid}
+		t.regions[ptr] = &region{start: ptr, len: size, key: key, tid: tid, at: at}
 		t.add(acc, key, tid, int64(size), 0, int64(size))
 	case EvMunmap:
 		t.unmap(ptr, size, acc)
@@ -198,10 +212,62 @@ func (t *Tracker) unmap(a, n uint64, acc Acc) {
 		t.add(acc, r.key, r.tid, 0, int64(hi-lo), 0)
 		delete(t.regions, start)
 		if r.start < lo {
-			t.regions[r.start] = &region{start: r.start, len: lo - r.start, key: r.key, tid: r.tid}
+			t.regions[r.start] = &region{start: r.start, len: lo - r.start, key: r.key, tid: r.tid, at: r.at}
 		}
 		if hi < rend {
-			t.regions[hi] = &region{start: hi, len: rend - hi, key: r.key, tid: r.tid}
+			t.regions[hi] = &region{start: hi, len: rend - hi, key: r.key, tid: r.tid, at: r.at}
 		}
 	}
+}
+
+// Total is the live total of the samples held, in event order.
+func (t *Tracker) Total() int64 { return t.cur }
+
+// AreaTotal is the live total of the samples whose stacks Area names name (0 without Area).
+func (t *Tracker) AreaTotal(name string) int64 {
+	if a := t.areas[name]; a != nil {
+		return a.cur
+	}
+	return 0
+}
+
+// AgesDue returns the live samples' ages per stack every AgeEvery (nil in between), for Tick.Ages.
+func (t *Tracker) AgesDue(now time.Time) []model.StackAge {
+	if now.Sub(t.lastAges) < AgeEvery {
+		return nil
+	}
+	t.lastAges = now
+	return t.Ages(now)
+}
+
+// Ages sums the live samples (and tracked mappings) per stack by age bucket (model.AgeBuckets).
+func (t *Tracker) Ages(now time.Time) []model.StackAge {
+	by := map[string]*model.StackAge{}
+	put := func(key string, at, n int64) {
+		a := by[key]
+		if a == nil {
+			a = &model.StackAge{Stack: t.stacks[key]}
+			by[key] = a
+		}
+		age := now.Sub(time.Unix(at, 0))
+		i := 0
+		for i < len(model.AgeBuckets) && age >= model.AgeBuckets[i] {
+			i++
+		}
+		a.Bytes[i] += n
+	}
+	for _, l := range t.ptrs {
+		put(l.key, l.at, l.weight)
+	}
+	for _, r := range t.regions {
+		put(r.key, r.at, int64(r.len))
+	}
+	out := make([]model.StackAge, 0, len(by))
+	for _, a := range by {
+		out = append(out, *a)
+	}
+	if len(out) == 0 {
+		out = []model.StackAge{} // non-nil: an empty report still replaces the previous one
+	}
+	return out
 }

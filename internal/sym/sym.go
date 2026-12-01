@@ -48,6 +48,9 @@ type Symbolizer struct {
 	lastReload time.Time
 	DebugDirs  []string
 	src        sources
+	// seen: frame name -> the symbols that resolved to it. Names drop parameter and template types, so overloads
+	// and template instances share one; source lookups use the ones actually seen.
+	seen map[string]map[fnAt]bool
 	// static: maps came from a file (NewStatic), not from a live process; root prefixes their paths
 	static bool
 	root   string
@@ -203,7 +206,17 @@ func (s *Symbolizer) resolve(addr uint64) (string, bool) {
 	if i < 0 || (o.syms[i].size > 0 && vaddr >= o.syms[i].addr+o.syms[i].size) {
 		return fmt.Sprintf("%s+0x%x", base, vaddr), true
 	}
-	return pretty(o.syms[i].name), true
+	n := pretty(o.syms[i].name)
+	if o.file != "" {
+		if s.seen == nil {
+			s.seen = map[string]map[fnAt]bool{}
+		}
+		if s.seen[n] == nil {
+			s.seen[n] = map[fnAt]bool{}
+		}
+		s.seen[n][fnAt{file: o.file, object: m.path, addr: o.syms[i].addr, clone: strings.Contains(o.syms[i].name, ".")}] = true
+	}
+	return n, true
 }
 
 func pretty(name string) string {

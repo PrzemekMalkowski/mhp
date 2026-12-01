@@ -1,20 +1,44 @@
 # mhp: Multi-dimensional Heap Profiler
 
-A lightweight, live memory profiler for MySQL, Percona Server and MariaDB.
+[![Release](https://img.shields.io/github/v/release/PrzemekMalkowski/mhp?include_prereleases&sort=semver)](https://github.com/PrzemekMalkowski/mhp/releases)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/github/go-mod/go-version/PrzemekMalkowski/mhp?logo=go)](go.mod)
+[![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey?logo=linux&logoColor=white)](#quick-start)
+[![Status: beta](https://img.shields.io/badge/status-beta-orange)](#mhp-multi-dimensional-heap-profiler)
+[![MySQL 8.0+](https://img.shields.io/badge/MySQL-8.0%2B-4479A1?logo=mysql&logoColor=white)](#quick-start)
+[![Percona Server](https://img.shields.io/badge/Percona%20Server-MySQL%20%7C%20MongoDB-E8492E)](#quick-start)
+[![MariaDB 11.4+](https://img.shields.io/badge/MariaDB-11.4%2B-003545?logo=mariadb&logoColor=white)](#quick-start)
+[![MongoDB 8.0+](https://img.shields.io/badge/MongoDB-8.0%2B-47A248?logo=mongodb&logoColor=white)](#mongodb)
+
+A lightweight, live memory profiler for MySQL, Percona Server, MariaDB and MongoDB (mongod 8.0+, also Percona Server
+for MongoDB).
 
 mhp shows, live in a browser, **where a running mysqld's memory goes**: per thread, per sub-system (InnoDB,
 Performance Schema, SQL layer, TempTable, …) and down to the C++ function and call path that allocated it. It is built
 for questions like "why is RSS 20 GB when the buffer pool is 12 GB?", "which part of the server is still growing?" or
 "how much memory does each open table cost?".
+
+> **Beta software.** mhp is in beta: features, flags and file formats may still change, and it has not yet been run
+> on a wide range of systems. You may use it on production servers at your own risk: it attaches to the server process
+> and, depending on the mode, slows it down (see [What it costs](#what-it-costs)). Try it on a test copy of the server first.
+
 ### quick intro in two minutes
 
 https://github.com/user-attachments/assets/dbf59c76-dc44-4556-8aa2-3e27a5e7c440
+
+### showcase video
+
+[![mhp showcase on YouTube](https://img.youtube.com/vi/dkWTDkrZtz0/hqdefault.jpg)](https://www.youtube.com/watch?v=dkWTDkrZtz0)
+
+[Watch on YouTube](https://www.youtube.com/watch?v=dkWTDkrZtz0)
 
 "Multi-dimensional" because one set of samples can be cut several ways: by sub-system, thread, memory region, call
 stack and time range, and each view filters the others.
 
 It works on any native process; MySQL, Percona Server and MariaDB get extras: sub-system names, a Performance Schema
-cross-check and links to the server source.
+cross-check and links to the server source. For mongod it reads tcmalloc's own allocation samples, names WiredTiger's
+and the server's sub-systems, and cross-checks with `serverStatus` ([MongoDB](#mongodb) below). mhp tells which server
+it is looking at from the process (`mysqld` / `mariadbd`, or `mongod` / `mongos`) and picks the sources to match.
 
 **See it without installing anything: [example recordings](https://przemekmalkowski.github.io/mhp/)** of Percona
 Server 9.7 and 8.4 (InnoDB under large UPDATEs and an index build; MyRocks on glibc and jemalloc) and the overhead
@@ -24,7 +48,7 @@ benchmark. Each recording is the whole mhp UI saved as one HTML file, which open
 
 Download the Linux x86_64 archive from [Releases](https://github.com/PrzemekMalkowski/mhp/releases) and keep `mhp`
 and `libmhp.so` side by side (libmhp needs glibc 2.34+: RHEL/Rocky 9, Debian 12, Ubuntu 22.04 and newer). Or build
-(Go 1.26+, a C compiler; clang and bpftool for the BPF part):
+(Go 1.26+, a C compiler; clang and bpftool for the BPF part; the `zstd` tool for `go generate`):
 
     make -C bpf && go generate ./internal/offline && go build -o bin/mhp ./cmd/mhp && make -C shim    # -> bin/mhp, bin/libmhp.so
 
@@ -34,16 +58,18 @@ and `libmhp.so` side by side (libmhp needs glibc 2.34+: RHEL/Rocky 9, Debian 12,
 Install debug symbols for readable function names (`percona-server-dbg`, `mysql-community-server-debug`, or your
 distribution's `-dbgsym` package). Without them, stacks show only the few exported names.
 
-Pick one way to run it (the UI is then at `http://HOST:8080`; see *Security* below):
+Pick one way to run it (the UI is then at `http://localhost:8080` on that machine; for another machine see *Security* below):
 
 | Situation | Command | You get |
 |---|---|---|
 | You can (re)start mysqld: most complete and cheapest | `sudo bin/mhp run -- /usr/sbin/mysqld --user=mysql` | every allocation since startup, ~2 % overhead |
 | same, with mysqld on jemalloc or tcmalloc | `sudo bin/mhp run -malloc-lib jemalloc -- /usr/sbin/mysqld --user=mysql` | the same; `-malloc-lib` takes `jemalloc`, `tcmalloc` or a library path, like mysqld_safe's `malloc-lib` |
-| mysqld already running, no restart allowed | `sudo bin/mhp watch -pid $(pidof mysqld) -inject` | heap stacks from now on at libmhp's cost, page-fault stacks, `/proc` view. Works on glibc malloc and on a preloaded jemalloc / tcmalloc |
+| mysqld already running, no restart allowed | `sudo bin/mhp watch -pid $(pidof mysqld) -inject` | heap stacks from now on at libmhp's cost, plus what was allocated before attach by Performance Schema instrument (heap scan, glibc), page-fault stacks, `/proc` view. Works on glibc malloc and on a preloaded jemalloc / tcmalloc |
 | same, without ptrace, or with an allocator built into the binary | `sudo bin/mhp watch -pid $(pidof mysqld)` | eBPF heap stacks from now on (expensive, see below), page-fault stacks, `/proc` view |
 | mysqld already running, just a cheap look | `sudo bin/mhp watch -pid $(pidof mysqld) -ebpf off` | page-fault stacks and `/proc` view, negligible cost |
 | Keep the option open on a production box | start mysqld with `LD_PRELOAD=/path/libmhp.so MHP_START=0`, later `sudo bin/mhp watch -pid …` | same as `run`, but sampling is off (≈ free) until you attach |
+| **MongoDB**: mongod already running | `sudo bin/mhp watch -pid $(pidof mongod)` (with auth: `-mongo-uri 'mongodb://USER@127.0.0.1:27017/?authSource=admin'`, asked for the password) | stacks of what is allocated from now on (tcmalloc's own sampling, switched on for the session), plus what mongod held before by `serverStatus` (WiredTiger cache and the rest, no stacks); no measurable overhead |
+| MongoDB: you can (re)start mongod | `sudo bin/mhp run -- mongod --config /etc/mongod.conf`, or start it with `--setParameter heapProfilingSampleIntervalBytes=262144` and `mhp watch` later | stacks from startup (but see the startup gap below) |
 
 For `mhp run` on a systemd host: stop the service first, and create `/run/mysqld` (owned by mysql), which systemd
 removes on stop. mysqld then runs as a child of mhp, and stopping mhp (Ctrl-C) shuts it down cleanly.
@@ -113,7 +139,7 @@ Three ways to collect it:
 | How | a small library loaded into mysqld replaces `malloc` & co., takes the sample, and writes it to a shared-memory ring that mhp reads | mhp loads the same library into the running mysqld and redirects mysqld's calls to it (below) | the kernel puts breakpoints on `malloc` & co. of mysqld's allocator (glibc, jemalloc, tcmalloc...); a BPF program samples and passes stacks to mhp |
 | Needs | restart (or preload set up earlier); no privileges for the library itself | root (ptrace), x86_64; glibc malloc, or jemalloc / tcmalloc loaded as a library; no restart | root, kernel with `uprobe_multi` links and BTF (Linux 6.6+, RHEL/Rocky 9), no restart |
 | Costs | ~2 % | ~2 %, plus one thread paused for a few ms at attach and at exit | up to −67 % tps (per call) |
-| Sees | everything since mysqld started | only what is allocated **after attach** | only what is allocated **after attach**; older memory (e.g. the buffer pool) is invisible to it |
+| Sees | everything since mysqld started | what is allocated **after attach**, with stacks; plus (`-scan-heap`, on by default, glibc malloc) what was allocated **before**, by size and Performance Schema instrument, without stacks | only what is allocated **after attach**; older memory (e.g. the buffer pool) is invisible to it |
 
 **How `-inject` works.** mhp borrows one mysqld thread that is blocked in a waiting system call (the connection
 listener in `poll`, usually), so it holds no lock: it stops just that thread with ptrace (the others keep running),
@@ -127,6 +153,33 @@ point at libmhp's wrappers, which call the allocator. That is the same set of ca
 every slot back at the allocator; libmhp stays mapped but idle, and its ring stays in `/dev/shm` until mysqld exits. A later
 `mhp watch -inject` reuses both. If mhp is killed before it can undo, the calls stay redirected (samples are dropped
 once the ring is full, at little cost): run `mhp watch -inject` again and stop it with Ctrl-C.
+
+**Memory allocated before attach (`-scan-heap`, on by default with `-inject`).** Without it, a server injected after
+startup shows InnoDB at a few MiB: the buffer pool and everything else allocated before mhp came are not traced. So
+before injecting, mhp walks glibc malloc's heaps from outside, through `/proc/PID/mem`: every arena's chunks, the large
+allocations that have a mapping of their own, and InnoDB's page allocations (the buffer pool chunks). MySQL's
+allocators put a header in front of each block, holding its Performance Schema memory instrument: `my_malloc`
+(`{key, magic 1234, size, owner}`) and InnoDB's `ut::` allocators, plain, aligned and page-based. mhp reads that key
+and names it from the server's own instrument list (`memory_class_array`, found through the debug symbols). The blocks
+appear under a `[before attach]` root frame, one frame per instrument (`[memory/innodb/buf_buf_pool]`), mapped to
+mhp's sub-systems and InnoDB areas. They are counted in the totals, sub-systems, threads (one "before attach" row) and
+flame graphs, never in "allocated in this range". Blocks without a header (plain `new` / `malloc`, libraries, Performance
+Schema's own buffers) count by size under "unlabelled (before attach)". Every 5 s or more (stretched to 100× what a check
+costs), mhp reads again what identifies each block, and the ones freed since drop out: libmhp ignores frees of pointers
+it did not sample, so this is how they are noticed. On Percona Server 8.4.11 with a 2 GiB buffer pool under sysbench,
+the scan found 2.68 GiB in 0.6 s. InnoDB came out at 2288.5 MiB against Performance Schema's 2288.1 MiB, and traced live
+then covered all anonymous RSS.
+- It walks the heap *before* injecting: what is allocated during the walk is missed rather than counted twice.
+- No call stacks for that memory: those exist only for what is allocated after attach.
+- Labels need Performance Schema on: with it off, the headers exist but carry no instrument. Without the server's debug
+  symbols, mhp looks for the instrument list next to the exported `memory_class_max`; failing that, blocks are
+  labelled by instrument number.
+- glibc malloc only (jemalloc and tcmalloc have other heaps: skipped, with a log line). MariaDB's allocator headers
+  differ: its memory is counted by size only, as unlabelled.
+- A freed block reused for the same kind of data at the same address counts as the old one, and fastbin and thread-cache
+  chunks are found from glibc's own lists, so small errors remain. The scan reads a moving heap: a block freed while it is
+  read may be counted wrongly. mhp writes nothing into mysqld for the scan.
+- `-scan-heap=false` skips it.
 
 ### 3. Page-fault stacks: who makes RSS grow
 When a process touches a page of memory for the first time, the kernel takes a *page fault* and maps a page: that is
@@ -219,6 +272,99 @@ links. Binary tarballs ship stripped; the full (non-"minimal") tarball of the sa
 its `bin/mysqld` and `lib/plugin/*.so` can serve as debug files: place them as `.build-id/xx/yyyy.debug` under a
 directory given to `-debug-dir`.
 
+## MongoDB
+
+mongod 8.0+ (MongoDB Community and Enterprise, Percona Server for MongoDB) links Google's tcmalloc into its binary.
+libmhp and `-inject` redirect calls to a `malloc` in a shared library, so they cannot see these allocations, and eBPF
+uprobes on every call would cost too much. But tcmalloc samples allocations by itself: every
+`heapProfilingSampleIntervalBytes` bytes on average (a mongod server parameter, **0 = off by default**, settable at
+runtime) it records the allocation's call stack, size and weight, and keeps the samples of live allocations in a list
+until they are freed. mongod's own heap profiler is built on that list. mhp reads the same list from outside, through
+`/proc/PID/mem`, every second:
+
+- **Tracer**: a sample that appears is an allocation, and one marked dead or reused is a free. Each sample is weighted
+  as tcmalloc's own heap profile weighs it (`weight × allocated / (requested + 1)`). mhp read 252.4 MiB where
+  mongod's own `heapProfile` section reported 253.5 MiB at the same moment. mhp writes nothing into mongod. A pass
+  over 1,500 samples takes 0.4 ms; the first one also loads mongod's symbols (0.15 s).
+- **Switching sampling on**: `mhp watch` connects to mongod (its own Unix socket, `/tmp/mongodb-PORT.sock`, else its
+  TCP port; `-mongo-uri` to say where and as whom). If `heapProfilingSampleIntervalBytes` is 0 it sets it to
+  `-sample-bytes` (256 KiB) with `setParameter`, and back to 0 when mhp stops. An interval someone else set is left
+  as it is. `-mongo-sampling=false` leaves it alone. `mhp run -- mongod …` adds
+  `--setParameter heapProfilingSampleIntervalBytes=…` to the command line instead. Setting it needs the
+  `setParameter` action (the `hostManager`, `clusterAdmin` and `root` roles have it); with access denied, mhp says so and keeps
+  reading whatever samples there are.
+- **Cost**: none measurable. Three alternating 10 s runs of 8 threads inserting (and finding) 1 KiB documents on
+  8.0.38 inserted 488,300 documents with sampling off and 490,700 with it at 256 KiB.
+- **Not sampled**: tcmalloc's per-thread sampler only looks at the setting again after 128 MiB of a thread's
+  allocations while sampling is off. So after switching it on, threads that allocate little take long to start
+  sampling, and memory allocated before attach has no sample at all. mongod's startup also sets the interval to 0 for a
+  moment before the configured value applies, so even a mongod started with sampling on can miss part of its startup
+  (up to about 100 MiB on 8.0.38 here; mongod's own heap profile has the same blind spot). mhp shows what the server's
+  counters hold beyond the samples as two entries without stacks, under a `[not sampled]` root frame: the WiredTiger
+  cache part (`serverStatus` cache size minus the sampled WiredTiger memory), counted in WiredTiger · cache, and the
+  rest ("not sampled"). They follow the server's totals (an entry moves only into the range of the last two
+  readings) and shrink as old memory is freed and replaced by sampled allocations. Traced live is then tcmalloc's
+  allocated bytes. On 8.3.17 with a 512 MiB cache, attached after a load, the WiredTiger part went from 99.7 MiB to
+  5.2 MiB in 40 s of inserts.
+- **Threads**: tcmalloc does not record which thread allocated, so sampled memory sits in one
+  "(thread not recorded)" row. The threads table still has every thread's CPU and faults, and `$currentOp` names each
+  connection's thread (`conn12 #12 find test.c`).
+- **Cross-check** (instead of Performance Schema): `serverStatus` every 5 s. tcmalloc's allocated bytes (every
+  allocation, not an instrumented subset), the WiredTiger cache (current, dirty, configured maximum), resident memory,
+  and tcmalloc's free lists (page heap, central, transfer, per-thread and per-CPU caches, metadata) in the accounting
+  panel's allocator rows.
+- **Sub-systems**: WiredTiger, split into eviction & reconciliation, checkpoint, history store, cache: pages,
+  cache: updates & inserts, journal (log), transactions & snapshots, sessions & cursors, schema & data handles, and
+  block manager & I/O. Then Query (plan cache, sort & group spill, aggregation, SBE, cursors, planning, classic
+  execution), Writes, Replication, Sharding, IndexBuilds, Sessions & transactions, Catalog & locks, Storage (MongoDB
+  side), Network, Commands, Auth, TLS, JavaScript and Diagnostics (FTDC, metrics, logging). The rules skip tcmalloc,
+  WiredTiger's allocation wrappers, C++ containers and BSON buffer growth, so the code that wanted the memory decides.
+- **Symbols**: MongoDB's tarballs keep their symbol table, so stacks are named. Percona Server for MongoDB's tarballs
+  are stripped: mhp finds tcmalloc's list through the exported symbols, and frames of functions mongod exports keep
+  their names (most of WiredTiger's, so its sub-system and areas still work), while the others show as `mongod+0x...`.
+  Install `percona-server-mongodb-dbg` for a package-installed server (its build IDs match the `.deb` / `.rpm`
+  binaries, not the tarballs) or give its directory with `-debug-dir`.
+- Tested with MongoDB 8.0.38 and 8.3.17 (tarballs, standalone, with and without auth) and Percona Server for MongoDB
+  8.0.12-4 and 8.0.38-16 (minimal tarballs). mongos should work the same way (no WiredTiger) but is not tested. Other
+  tcmalloc versions are checked by the size of tcmalloc's sample list (664 bytes): a different layout is refused,
+  not misread. MongoDB 7.0 and older use gperftools' tcmalloc, which is not supported.
+
+## Leak suspects
+
+A leak rarely looks dramatic in a 60 s "top growers" list: it is a few MB an hour, next to caches that warm up and
+statements that allocate and free hundreds of MB. The Overview's **Leak suspects** panel looks at everything since
+attach instead. Every 10 s mhp records each stack's live bytes; past 120 points it drops every other one and doubles
+the step, so the history always covers the whole watch (10 s apart for the first 20 minutes, 20 s for 40, and so
+on). After 2 minutes, for each stack and each sub-system · area:
+
+- **Steady growth**: a straight line fitted to the recent half of the history. A suspect grew there by at least
+  4 MiB (or 0.5 % of the traced total), and the line fits (R² ≥ 0.8). Something that levelled off, or comes and goes,
+  does not qualify. The panel shows the rate (per hour, recent), the growth since attach and a sparkline.
+- **Caches are kept apart** (state "bounded", greyed): WiredTiger's cache content (stacks that read pages in,
+  create pages, updates and inserts) is capped by the configured cache size, whichever stack brought it in, and
+  InnoDB's buffer pool by `innodb_buffer_pool_size`. Other WiredTiger memory (sessions, cursors, strings) is judged
+  like any other code. For MongoDB, the line above the table also shows `serverStatus`' tcmalloc allocated bytes minus
+  the WiredTiger cache: a leak shows there too, with or without samples.
+- **Freed**: the part of what the stack allocated since attach that was freed again. A leak frees about nothing.
+- **Age**: how old the stack's live sampled memory is (< 1 min, 1-10 min, 10-60 min, older). A leak keeps memory of
+  every age alive, so its older share keeps growing; working memory is young. tcmalloc records each allocation's time,
+  so for mongod samples taken before attach keep their real age; libmhp and eBPF use the time mhp read the event.
+- **Per event**: the growth compared with the server's cumulative counters, as bytes kept per event. MongoDB:
+  `connections.totalCreated`, `network.numRequests` and `bytesIn`, `opcounters.*`, `opcountersRepl.*`,
+  `transactions.totalStarted`. MySQL / MariaDB: `Connections`, `Questions`, `Com_select` / `insert` / `update` /
+  `delete` / `commit`, prepared statements, `Created_tmp_tables`, `Opened_tables`, `Opened_files`, `Aborted_clients`,
+  `Bytes_received`. When a counter's rate varied, the one whose changes follow the stack's changes comes first;
+  under an even load every steady counter fits about as well, and the panel says so ("even rate"): vary the load to
+  tell them apart. Counters that rose together (one command per connection) are one entry, joined by "=".
+- **Freed** and **age** are shown, not required: a leak can free part of what it allocated,
+  and a fresh attach has no old memory yet.
+- **Released, then growing again**: memory held per table handle or per connection grows while it stays open and is
+  freed all at once when it closes (`ANALYZE TABLE`, `FLUSH TABLES`, a table cache eviction, a disconnect). After such
+  a drop (at least the minimum growth and a quarter of what the stack held) the fit starts again from the drop, so the
+  stack is a suspect once more a minute later. The row says "released N at T"; its freed share counts that release.
+
+Click a suspect to open its callers in Explore.
+
 ## What it costs
 
 Measured on Percona Server 8.4.11 in an 8-vCPU KVM guest (Linux 7.0), sysbench `oltp_read_only`, 16 threads, unless
@@ -230,13 +376,15 @@ transaction here, i.e. 2.6 million per second at 9,400 tps.
 | `/proc` polling | not measurable | – | the `smaps` read (regions view, THP) walks every resident page of mysqld: about 13 ms per GiB here. It runs every 5 s, and at most 1 % of the time: when one read takes over 50 ms the interval is stretched to 100× the read time (the Context tab shows the interval in effect). `-smaps 0` turns it off |
 | **libmhp** (`mhp run` / preload / `-inject`) | **−2 % tps**, p95 latency unchanged | mysqld RSS +25 MB; 17 MB ring in `/dev/shm` | with `MHP_START=0` and nobody attached: one memory read per malloc call |
 | `-inject` attach / undo | one thread paused 5–10 ms each time (mysqld's other threads keep running) | – | measured on Percona Server 8.4.11 under sysbench: no visible dip |
+| `-scan-heap` (with `-inject`) | at attach: 0.6 s reading 590 MiB to find 2.7 GiB (530k blocks), at nice 19 and at most 1 GiB/s; then a check every 11 s taking 0.1 s | mhp: 32 bytes per block (17 MB here) | reads hold mysqld's memory-map lock for one page at a time; no stop, no malloc lock; swapped-out pages are skipped rather than swapped in. Under 32-thread sysbench the second of the scan and inject ran at 987 tps, inside that run's normal 987–1445 spread |
 | libmhp allocator statistics | glibc `mallinfo2` 0.15–0.26 ms, jemalloc 0.2–0.25 ms, tcmalloc 0.02–0.04 ms, every 5 s | – | the allocator locks its arenas (tcmalloc: its thread list) while it counts, so threads allocating at that moment wait up to that long |
 | **eBPF uprobes** (`watch` without libmhp) | **−67 % tps** in this VM (9,400 → 3,100) | ~96 MiB kernel memory | every malloc *and* free call traps into the kernel, ~2 µs each in this VM. Cost is per call, not per byte, so `-sample-bytes` does not reduce it. Bare metal is expected to be cheaper but is not measured yet. Use it for short sessions, or `-ebpf off` |
 | **BPF page-fault counting** | +0.6 µs per page fault (a fault itself costs ~1.2 µs) | ~42 MiB kernel memory | steady-state mysqld faults rarely (about 10/s here), so the cost is negligible. Server startup (~150k faults) is about 0.1 s slower |
 | perf page faults (fallback) | +0.65 µs per fault | 2 MiB per CPU | may lose samples in bursts |
 | libmhp per-arena detail (`malloc_info`) | 0.07 ms for 7 arenas; grows with arenas and free chunks | up to 4 MiB of `/dev/shm`, only as written | every 30 s, stretched to 200× its cost; `-arenas 0` turns it off |
 | Performance Schema / MariaDB poll | one set of queries every 5 s | – | `-pfs off` to disable, `-pfs-interval` |
-| Peak copies | one offline snapshot per new RSS high: taking it is instant, finishing it (source lookups, writing) takes 1–30 s of one core in the background, more when many stacks are new | the snapshot, kept gzipped (a few MB) | `-peak off` to disable |
+| MongoDB: tcmalloc sampling + mhp reading it | not measurable (+0.5 % in the run above, i.e. noise) | mongod: one 640-byte record per live sample (~1,500 for 400 MiB at 256 KiB) | mhp reads them every second: 0.4 ms for 1,500 samples. `serverStatus` and `$currentOp` every 5 s (1-3 ms each) |
+| Peak copies | one offline snapshot per new RSS high: taking it is instant, finishing it (source lookups, writing) takes 1–30 s of one core in the background, more when many stacks are new | the snapshot, kept zstd-compressed (a few MB) | `-peak off` to disable |
 | mhp itself | 3–6 % of one CPU core | 80–100 MB RSS | grows with the number of distinct stacks |
 | mhp history (`-retention 10m`) | – | ~15 MB per 10 min at 300 sysbench tx/s | the per-second timeline records (~400/s × 56 bytes here; none while tracing is paused) plus the chart history (~2 KB per second). Capped at 1M records (`-timeline`, ~56 MB) whatever the retention |
 | Browser tab | – | a few MB | keeps its own copy of the chart history (same retention); only the last 2 minutes keep thread and stack tables |
@@ -306,16 +454,28 @@ Rules of thumb:
 | Readable stacks | mysqld built with frame pointers (verified for Percona Server 8.4 packages, MySQL and MariaDB tarballs; check other builds with `objdump -d` for `push %rbp; mov %rsp,%rbp` prologues), debug symbols. libstdc++ without frame pointers (RHEL, Rocky) is handled by libmhp's `operator new` wrappers |
 | Source links | `llvm-symbolizer`, debug symbols |
 | PFS cross-check | `mysql` client, Performance Schema enabled (default) |
+| MongoDB | mongod 8.0+ (Google tcmalloc), read access to `/proc/<pid>/mem` (root, or the same user with ptrace allowed); for sampling on/off and the cross-check, a user that may run `serverStatus`, `$currentOp` and `setParameter` (`clusterMonitor` + `hostManager`, or `root`) |
 
 Containers: `mhp watch -pid` with the host pid of a containerised mysqld is designed to work (mhp reads its binaries
 and symbols through `/proc/<pid>/root`), but has not been tested yet.
 
 ## Security
 
-- The UI has **no authentication**, and by default it listens on all interfaces (`-addr 0.0.0.0:8080`). On anything
-  but a test box, use `-addr 127.0.0.1:8080` and an SSH tunnel (`ssh -L 8080:localhost:8080 host`).
+- The UI has **no authentication**. It listens on localhost only (`-addr 127.0.0.1:8080`); from another machine use an
+  SSH tunnel (`ssh -L 8080:localhost:8080 host`, then `http://localhost:8080`). `-addr 0.0.0.0:8080` serves every
+  interface to anyone who can reach the port: only on a test box or a trusted network.
+- Other web sites cannot use the UI through your browser: mhp answers only under an IP address, `localhost`, the
+  machine's own name or a name given with `-allow-host` (against DNS rebinding), and the two requests that change
+  something (`POST /tracer`, pausing the heap tracer, and `POST /arenas`, a `malloc_info` reading) need an `X-MHP`
+  header, which a cross-site form cannot send. From a script: `curl -X POST -H 'X-MHP: 1' 'http://localhost:8080/tracer?on=0'`.
+- Secrets in the server's command line (options named like `password`, `secret`, `token`, `api-key`, and
+  `user:password@` in URIs) show as `***` under *Server process*, and in reports and offline copies.
 - What is exposed: function names, call paths, memory sizes, thread names, and (with the PFS cross-check) connection
   ids, user names and current commands. No table data or query text.
+- MongoDB: mhp changes one server parameter, `heapProfilingSampleIntervalBytes`, through mongod's own `setParameter`
+  command (logged by mongod), and sets it back to 0 when it stops (`-mongo-sampling=false` to leave it alone). If mhp
+  is killed before that, sampling stays on at no measurable cost: run
+  `db.adminCommand({setParameter: 1, heapProfilingSampleIntervalBytes: 0})`. mhp writes nothing into mongod's memory.
 - mhp runs as root for most sources. It does not modify mysqld's memory, except with `-inject`: it loads libmhp into
   mysqld and rewrites mysqld's GOT slots for the allocation functions (undone when mhp stops). libmhp runs inside
   mysqld; the eBPF and BPF programs are verified by the kernel and removed when mhp exits.
@@ -338,20 +498,30 @@ mhp watch -pid N [flags]          attach to a running process
 mhp import [-o OUT.html] [-root DIR] FILE   explore a jemalloc / tcmalloc heap profile (see below)
 mhp demo | mhp replay FILE
 
--addr 0.0.0.0:8080        UI listen address
--sample-bytes 262144      mean bytes between heap samples (libmhp; eBPF heap tracer)
+-addr 127.0.0.1:8080      UI listen address (0.0.0.0:8080: every interface, no login)
+-allow-host NAME,..       extra host names the UI may be opened under (IP addresses, localhost and the machine's own
+                          name always work)
+-sample-bytes 262144      mean bytes between heap samples (libmhp; eBPF heap tracer; MongoDB: the sampling interval
+                          mhp sets)
 -ebpf auto|on|off         eBPF heap tracer in watch mode (auto: when root and mysqld has no libmhp)
 -shim auto|off            use the libmhp ring when the target has one (watch)
 -inject                   watch: load libmhp into the running target and redirect its malloc & co. to it (root);
                           undone when mhp stops
+-scan-heap=true|false     watch -inject: first walk the target's glibc heap for what it allocated before attach,
+                          labelled by the Performance Schema instrument in MySQL's allocator headers (default true)
 -malloc-lib NAME|PATH     run: preload this allocator under libmhp: jemalloc, tcmalloc (looked up in the usual library
                           directories; tcmalloc prefers libtcmalloc to libtcmalloc_minimal) or a path. Default: glibc
 -faults auto|on|off       page-fault stacks (auto: when root)
 -fault-src auto|bpf|perf  BPF in-kernel counting, or perf sampling (auto: BPF, else perf)
 -fault-period N           perf only: sample every Nth fault
--pfs auto|off             server cross-check (Performance Schema, or MariaDB's Memory_used); -mysql-args "…",
-                          -pfs-interval 5s. Connects through the server's own socket and asks for credentials on
-                          a terminal when access is denied
+-pfs auto|off             server cross-check (Performance Schema, or MariaDB's Memory_used; MongoDB's serverStatus);
+                          -mysql-args "…", -pfs-interval 5s. Connects through the server's own socket and asks for
+                          credentials on a terminal when access is denied
+-mongo-uri URI            MongoDB: mongodb://[USER[:PASSWORD]@]HOST:PORT/[?authSource=DB], a socket path
+                          (or mongodb://%2Ftmp%2Fmongodb-27017.sock). A password in the URI shows in ps: leave it out
+                          to be asked on the terminal
+-mongo-sampling=true|false  MongoDB: switch tcmalloc's sampling on at attach when it is off (setParameter
+                          heapProfilingSampleIntervalBytes=-sample-bytes) and off again when mhp stops (default true)
 -arenas 30s               glibc per-arena detail (libmhp over glibc); stretched to 200x its cost; 0 = off
 -peak on|off              keep offline copies taken at the RSS high-water mark and near the cgroup limit
 -peak-dir DIR             also write them as HTML files there
@@ -411,7 +581,7 @@ offline exports.
 ## The UI in brief
 
 - **Overview**: RSS, traced and Performance Schema totals; a timeline by region, sub-system, sub-system · area or
-  thread role; top growing stacks; the accounting panel (who claims what, glibc free memory). It labels whether mhp numbers are "since
+  thread role; leak suspects (see [Leak suspects](#leak-suspects)); top growing stacks; the accounting panel (who claims what, glibc free memory). It labels whether mhp numbers are "since
   attach" or "from process start".
   - **swap** (red dotted line, when the process has any): VmSwap every tick; the hover shows it per region (smaps).
   - **pause tracing** stops sampling allocations but not the chart: RSS, regions and swap keep updating. Paused
@@ -495,11 +665,11 @@ offline exports.
   because it runs mhp's own query and report code, compiled to WebAssembly, on the embedded data.
   - It covers what mhp kept: `-retention` (10 minutes by default) and `-timeline` records. Raise them before the
     run you want to keep.
-  - Size: about 3.4 MB of fixed code plus the gzipped data. 5 minutes of sysbench at 880 tx/s with audit logging
+  - Size: about 2.5 MB of fixed code plus the compressed data (zstd; about a third of what gzip -1 gave). 5 minutes of sysbench at 880 tx/s with audit logging
     (306 ticks, 172k timeline records, 5k stacks) gave a 6.2 MB file; 1M timeline records come to roughly 15 MB.
   - Making the copy takes a few seconds, mostly resolving source locations (at most 20 s; the rest go without).
   - Scripted: `curl -o copy.html http://host:8080/offline.html`.
-  - Needs a current browser (WebAssembly, DecompressionStream: Chrome/Edge 80+, Firefox 113+, Safari 16.4+).
+  - Needs a current browser (WebAssembly).
     Like the reports, it includes the server command line.
   - Precision follows sampling: a range is built from samples (one per 256 KiB on average). A 1 MiB burst has only a
     few samples, while a 100 MiB burst is accurate to a few percent.
@@ -539,3 +709,6 @@ offline exports.
 
 mhp is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License
 version 3 as published by the Free Software Foundation. See `LICENSE`.
+
+Offline copies embed [fzstd](https://github.com/101arrowz/fzstd) 0.1.1 (MIT License, Copyright (c) 2020 Arjun
+Barrett; `internal/offline/fzstd.LICENSE`), which unpacks the copy's WebAssembly part.

@@ -47,6 +47,9 @@ type Kind uint8
 const (
 	KindHeap  Kind = 0 // sampled malloc/mmap (libmhp, eBPF)
 	KindFault Kind = 1 // page faults (perf)
+	// KindBefore: live memory allocated before mhp attached, found by the heap scan (watch -inject). It counts as
+	// live heap (totals, sub-systems, threads, flame graphs) but was not allocated in any time range: frees only.
+	KindBefore Kind = 2
 )
 
 // ThreadStat is a per-thread /proc/<pid>/task/<tid>/stat sample (cumulative counters).
@@ -88,6 +91,19 @@ type Tick struct {
 	PeakRise int64            `json:"peak_rise,omitempty"`
 	AreaRise map[string]int64 `json:"area_rise,omitempty"` // the same per sub-system (tracers given a classifier)
 	Arenas   *ArenaStats      `json:"arenas,omitempty"`
+	// Ages: the tracer's live samples by age, per stack (every track.AgeEvery; nil in other ticks). Replaces the
+	// previous report of the same tracer.
+	Ages []StackAge `json:"ages,omitempty"`
+}
+
+// AgeBuckets are the upper bounds of the age buckets of StackAge (the last bucket is open).
+var AgeBuckets = [...]time.Duration{time.Minute, 10 * time.Minute, time.Hour}
+
+// StackAge is how old a stack's live sampled bytes are: allocated less than 1 min ago, 1-10 min, 10-60 min, longer.
+// A leak keeps allocations of every age alive; working memory is mostly young.
+type StackAge struct {
+	Stack []string
+	Bytes [len(AgeBuckets) + 1]int64
 }
 
 // ArenaStats is glibc's malloc_info() taken inside the target by libmhp: every arena's size and the free memory
@@ -132,10 +148,11 @@ type Arena struct {
 // arenas), jemalloc (mallctl stats.*) or tcmalloc (MallocExtension properties). InUse and Free mean the same for
 // all three; the other fields belong to one allocator.
 type HeapStats struct {
-	Allocator string `json:"allocator"` // "glibc", "jemalloc", "tcmalloc"
-	InUse     int64  `json:"in_use"`    // bytes the program holds (glibc: in arenas only, see Mmapped; tcache entries count as in use)
-	Free      int64  `json:"free"`      // free memory the allocator keeps: not returned to the OS, still in RSS
-	CostNs    int64  `json:"cost_ns"`   // time the query took in the target
+	Allocator string `json:"allocator"`     // "glibc", "jemalloc", "tcmalloc"
+	Via       string `json:"via,omitempty"` // "" (libmhp, inside the target) or "serverStatus" (MongoDB's own report)
+	InUse     int64  `json:"in_use"`        // bytes the program holds (glibc: in arenas only, see Mmapped; tcache entries count as in use)
+	Free      int64  `json:"free"`          // free memory the allocator keeps: not returned to the OS, still in RSS
+	CostNs    int64  `json:"cost_ns"`       // time the query took in the target
 
 	// glibc
 	Arena      int64 `json:"arena,omitempty"`       // bytes obtained via brk/heaps for arenas (excl. mmapped chunks)
@@ -159,16 +176,20 @@ type HeapStats struct {
 	CentralFree  int64 `json:"central_free,omitempty"`  // free objects in the central lists
 	TransferFree int64 `json:"transfer_free,omitempty"` // ... in the transfer caches
 	ThreadFree   int64 `json:"thread_free,omitempty"`   // ... in the per-thread caches
+	CPUFree      int64 `json:"cpu_free,omitempty"`      // ... in the per-CPU caches (Google tcmalloc)
 }
 
 // PFSStats is what the server's own accounting claims (optional reference, not ground truth): Performance Schema,
 // or on MariaDB without it, Memory_used and the connections' MEMORY_USED.
 type PFSStats struct {
-	Source     string            `json:"source"`                // "performance_schema" or "mariadb"
-	MemoryUsed int64             `json:"memory_used,omitempty"` // MariaDB: the Memory_used status variable
+	Source     string            `json:"source"`                // "performance_schema", "mariadb" or "mongodb" (serverStatus)
+	MemoryUsed int64             `json:"memory_used,omitempty"` // MariaDB: the Memory_used status variable; MongoDB: mem.resident
 	Total      int64             `json:"total"`
 	ByArea     map[string]int64  `json:"by_area"` // e.g. innodb, sql, performance_schema
 	Threads    map[int]PFSThread `json:"-"`       // by OS thread id
+	// Counters are cumulative server counters (connections opened, requests, statements...): what a growing stack
+	// is compared with, to tell how many bytes it keeps per event.
+	Counters map[string]int64 `json:"counters,omitempty"`
 }
 
 type PFSThread struct {

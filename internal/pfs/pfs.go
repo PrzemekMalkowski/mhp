@@ -33,6 +33,12 @@ FROM performance_schema.memory_summary_global_by_event_name GROUP BY 1`
 // MariaDB (10.5+ has TID): what each connection's thread holds now and held at most, by its own accounting
 const mariaConnQuery = `SELECT TID, ID, USER, COMMAND, MEMORY_USED, MAX_MEMORY_USED FROM information_schema.PROCESSLIST`
 
+// statusQuery reads the counters a growing stack is compared with (leak report: bytes per event). SHOW GLOBAL STATUS
+// works on MySQL and MariaDB alike; MySQL 8's performance_schema.global_status leaves out the Com_* counters.
+const statusQuery = `SHOW GLOBAL STATUS WHERE Variable_name IN (` +
+	`'Connections','Questions','Com_select','Com_insert','Com_update','Com_delete','Com_commit','Com_stmt_prepare',` +
+	`'Com_stmt_execute','Com_stmt_close','Created_tmp_tables','Opened_tables','Opened_files','Aborted_clients','Bytes_received')`
+
 const mariaUsedQuery = `SELECT VARIABLE_VALUE FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME='MEMORY_USED'`
 
 // Ask prompts for a user and password (mhp asks on its terminal); ok false: none given.
@@ -105,6 +111,7 @@ func num(s string) int64 { f, _ := strconv.ParseFloat(s, 64); return int64(f) }
 
 func (s *Source) poll(ctx context.Context) (*model.PFSStats, error) {
 	st := &model.PFSStats{Source: s.kind, ByArea: map[string]int64{}, Threads: map[int]model.PFSThread{}}
+	st.Counters = s.counters(ctx)
 	if s.mariadb {
 		rows, err := s.query(ctx, mariaUsedQuery)
 		if err != nil {
@@ -161,6 +168,21 @@ func (s *Source) poll(ctx context.Context) (*model.PFSStats, error) {
 		st.Threads[tid] = model.PFSThread{Name: strings.TrimPrefix(r[1], "thread/"), ConnID: conn, User: r[3], Command: r[4], Bytes: num(r[5])}
 	}
 	return st, nil
+}
+
+// counters reads statusQuery (nil when it fails: the counters are optional).
+func (s *Source) counters(ctx context.Context) map[string]int64 {
+	rows, err := s.query(ctx, statusQuery)
+	if err != nil {
+		return nil
+	}
+	c := map[string]int64{}
+	for _, r := range rows {
+		if len(r) == 2 {
+			c[strings.ToUpper(r[0][:1])+strings.ToLower(r[0][1:])] = num(r[1])
+		}
+	}
+	return c
 }
 
 // setup connects once: finds the socket, asks for credentials when denied, and picks what to read.

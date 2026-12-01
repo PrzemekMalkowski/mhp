@@ -1,21 +1,21 @@
 //go:build js && wasm
 
 // mhpwasm runs inside an offline copy (internal/offline): it restores the embedded snapshot and answers the page's
-// requests with the live server's handlers. JS API: mhpLoad(gzipBytes) -> error text or "";
+// requests with the live server's handlers. JS API: mhpLoad(zstdBytes) -> error text or "";
 // mhpServe(url) -> {status, type, disp, body: Uint8Array}. It calls mhpReady() once both are defined.
 package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"syscall/js"
 
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp"
 	"github.com/PrzemekMalkowski/mhp/internal/web"
 )
 
-var handler http.Handler
+var handler minihttp.Handler
 
 func main() {
 	js.Global().Set("mhpLoad", js.FuncOf(load))
@@ -42,11 +42,11 @@ func load(_ js.Value, args []js.Value) any {
 }
 
 func serve(_ js.Value, args []js.Value) (out any) {
-	rec := httptest.NewRecorder()
+	rec := minihttp.NewRecorder()
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				rec = httptest.NewRecorder()
+				rec = minihttp.NewRecorder()
 				rec.WriteHeader(500)
 				fmt.Fprint(rec, r)
 			}
@@ -54,7 +54,7 @@ func serve(_ js.Value, args []js.Value) (out any) {
 		if handler == nil {
 			panic("no snapshot loaded")
 		}
-		handler.ServeHTTP(rec, httptest.NewRequest("GET", args[0].String(), nil))
+		handler.ServeHTTP(rec, minihttp.NewRequest(context.Background(), "GET", args[0].String()))
 	}()
 	body := js.Global().Get("Uint8Array").New(rec.Body.Len())
 	js.CopyBytesToJS(body, rec.Body.Bytes())

@@ -194,6 +194,9 @@ footer b{color:var(--ink2);font-weight:400}footer .spacer{flex:1}
    <div id="cvw"><canvas id="cv"></canvas></div><div class="lg" id="lg"></div>
   </div></div>
  <div class="rng hidden" id="rng"></div>
+ <div id="lkw" class="panel hidden"><div class="ph"><span class="ix">L</span><h2>Leak suspects</h2><span class="hint" id="lkh">steady growth since attach</span></div>
+  <div class="pb"><p class="note" id="lkn"></p></div>
+  <div class="tw"><table id="lka"></table></div><div class="tw"><table id="lks"></table></div></div>
  <div class="cols">
   <div class="panel"><div class="ph"><span class="ix">03</span><h2>Top growers</h2><span class="hint" id="gw"></span></div><div class="tw"><table id="grow"></table></div></div>
   <div class="panel"><div class="ph"><span class="ix">04</span><h2>Top live stacks</h2><span class="hint">held now</span></div><div class="tw"><table id="top"></table></div></div>
@@ -325,6 +328,30 @@ function stackRows(el,list,key){
   return `<tr class="click" data-f="${esc(st[0]||'')}"><td class="f">${esc(st.join(' ← '))}</td><td>${esc(r.area||r.subsystem)}</td><td class="n">${B(r.live)}</td><td class="n">${F?B(r.growth):D(r.growth)}</td></tr>`}).join('');
  el.querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{$('xq').value=tr.dataset.f;$('xv').value='callers';$('xm').value=F?'faults_window':(info.heap?'live':'faults_window');focus=[];showTab('ex')});
 }
+// leak report (agg/leak.go): stacks and areas whose live memory grew steadily over the history kept since attach
+const lkSpark=(s,w=90,h=22)=>{if(!s||s.length<2)return '';const lo=Math.min(...s),hi=Math.max(...s),r=hi-lo||1;
+ return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="vertical-align:middle"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${s.map((v,i)=>`${(i*(w-2)/(s.length-1)+1).toFixed(1)},${(h-1-(v-lo)*(h-2)/r).toFixed(1)}`).join(' ')}"/></svg>`};
+const perH=r=>`${r>0?'+':''}${B(r*3600)}/h`;
+const ageBar=a=>{if(!a)return '';const t=a.reduce((x,y)=>x+y,0);if(!t)return '';const old=a[2]+a[3],cl=['rgba(var(--accr),.35)','rgba(var(--accr),.6)','rgba(var(--warmr),.7)','rgba(var(--badr),.75)'];
+ return `<span title="live sampled bytes allocated < 1 min ago: ${B(a[0])}, 1-10 min: ${B(a[1])}, 10-60 min: ${B(a[2])}, longer: ${B(a[3])}" style="display:inline-flex;width:70px;height:9px;vertical-align:middle;border:1px solid var(--bd)">${a.map((x,i)=>`<i style="width:${100*x/t}%;background:${cl[i]}"></i>`).join('')}</span> ${(100*old/t).toFixed(0)} %`};
+const perEv=l=>(l||[]).map((p,i)=>`<span${i?' style="color:var(--mut)"':''} title="slope of live bytes over the counter; r = correlation of the two series${p.steady?'; the counter rose at an even rate, so any other steady counter fits as well: vary the load to tell them apart':`, r of their changes per point ${p.r_diff.toFixed(2)}`}">≈ ${p.bytes>=100?Math.round(p.bytes).toLocaleString():p.bytes.toFixed(1)} B per <code>${esc(p.counter)}</code>${p.steady?' (even rate)':''}</span>`).join('<br>');
+function leakPanel(){
+ let r=null;for(let i=hist.length-1;i>=0&&!r;i--)r=hist[i].leaks;
+ $('lkw').classList.toggle('hidden',!r);if(!r)return;
+ $('lkh').textContent=`since ${T(r.since)} · ${r.points} points, now every ${r.step_s} s · suspect: grew ≥ ${B(r.min_grow)} over the recent half, steadily (R² ≥ 0.8)`;
+ const g=r.stacks.filter(x=>x.state==='growing');
+ let n=r.note?esc(r.note):g.length?`<b>${g.length}</b> stack${g.length>1?'s':''} grew steadily over the recent half of the history and did not level off. A leak: freed ≈ 0 %, live memory of every age (the older part keeps growing), and the bytes follow one server counter (bytes kept per event). A stack that was <i>released</i> at once and grows back is held per table handle or connection: its freed share counts that release.`:
+  'Nothing grows steadily: working memory comes and goes, caches level off.';
+ if(r.server)n+=` · <b>${esc(r.server.name)}</b>: ${perH(r.server.rate)} (R² ${r.server.r2.toFixed(2)}), ${D(r.server.growth)} since ${T(r.since)}`;
+ $('lkn').innerHTML=n;
+ const st=x=>x.state==='bounded'?`<span style="color:var(--mut)" title="${esc(x.note||'')}">bounded</span>`:'<b style="color:var(--warm)">growing</b>';
+ $('lka').innerHTML=r.areas.length?`<tr><th>sub-system · area</th><th></th><th>live</th><th>growth</th><th>rate (recent)</th><th>R²</th><th>per event</th><th>state</th></tr>`+r.areas.map(x=>
+  `<tr${x.state==='bounded'?' style="opacity:.6"':''}><td>${esc(x.area)}${x.drop?`<div class="note">released ${B(x.drop)} at ${T(x.drop_at)}, growing again since</div>`:''}</td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`).join(''):'';
+ $('lks').innerHTML=r.stacks.length?`<tr><th>stack (leaf first)</th><th></th><th>live</th><th>growth</th><th>rate (recent)</th><th>R²</th><th title="of the bytes sampled since attach, the part freed again">freed</th><th title="live sampled bytes by age: < 1 min, 1-10 min, 10-60 min, longer; the share older than 10 min">age (> 10 min)</th><th>per event</th><th>state</th></tr>`+r.stacks.map(x=>{
+  const fr=x.stack.slice().reverse().filter(f=>!WR.test(f)).slice(0,5);
+  return `<tr class="click" data-f="${esc(fr[0]||'')}"${x.state==='bounded'?' style="opacity:.6"':''}><td class="f">${esc(fr.join(' ← '))}<div class="note">${esc(x.area)}${x.drop?` · <b>released ${B(x.drop)} at ${T(x.drop_at)}</b>`:''}${x.note?' · '+esc(x.note):''}</div></td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td class="n">${(100*x.freed).toFixed(0)} %</td><td>${ageBar(x.ages)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`}).join(''):'';
+ $('lks').querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{$('xq').value=tr.dataset.f;$('xv').value='callers';$('xm').value='live';focus=[];showTab('ex')});
+}
 // the allocator's own statistics, taken inside the target by libmhp (glibc, jemalloc or tcmalloc)
 function heapRows(h){
  if(!h)return '';
@@ -336,10 +363,11 @@ function heapRows(h){
   row('metadata',B(h.metadata),'resident',B(h.resident))+
   row('mapped',B(h.mapped),'retained (returned to the OS, address space kept)',B(h.retained))+
   row('fragmentation (free / resident)',pct(h.free,h.resident),'','');
- if(h.allocator==='tcmalloc')return `<tr><th colspan=4>tcmalloc (MallocExtension properties; ${ms})</th></tr>`+
+ if(h.allocator==='tcmalloc')return `<tr><th colspan=4>${h.via==='serverStatus'?`Google tcmalloc (serverStatus().tcmalloc; read in ${(h.cost_ns/1e6).toFixed(1)} ms)`:`tcmalloc (MallocExtension properties; ${ms})`}</th></tr>`+
   row('allocated (in use)',B(h.in_use),'heap size (from the OS)',B(h.heap_size))+
   row('<b>free, held by tcmalloc</b>',`<b>${B(h.free)}</b>`,'page heap free (still mapped)',B(h.pageheap_free))+
-  row('thread caches',B(h.thread_free),'central + transfer caches',B((h.central_free||0)+(h.transfer_free||0)))+
+  row(h.cpu_free?'per-CPU + thread caches':'thread caches',B((h.thread_free||0)+(h.cpu_free||0)),'central + transfer caches',B((h.central_free||0)+(h.transfer_free||0)))+
+  (h.metadata?row('tcmalloc metadata',B(h.metadata),'',''):'')+
   row('page heap unmapped (returned to the OS)',B(h.unmapped),'fragmentation (free / (in use + free))',pct(h.free,h.in_use+h.free));
  return `<tr><th colspan=4>glibc malloc (mallinfo2, all arenas; ${ms})</th></tr>`+
   row('in use (arenas)',B(h.in_use),'mmapped large chunks',`${B(h.mmapped)} <span style="color:var(--mut)">(${h.mmap_chunks||0})</span>`)+
@@ -351,15 +379,18 @@ function subAreas(m){const k={};for(const [a,n] of Object.entries(m||{})){const 
  for(const l of Object.values(k))l.sort((a,b)=>b[1]-a[1]);return k}
 function accounting(v){
  const pf=v.pfs,p=v.proc||{};$('accw').classList.toggle('hidden',!pf&&!v.has_trace&&!v.heap);if(!pf&&!v.has_trace&&!v.heap)return;
- const md=pf&&pf.source==='mariadb',sn=md?'MariaDB Memory_used':'Performance Schema',tn=md?'Memory_used':'PFS total';
- $('accn').innerHTML=md?'MariaDB runs without Performance Schema here, so this side shows its own counters: the <code>Memory_used</code> status variable and each connection\'s <code>MEMORY_USED</code> (information_schema.PROCESSLIST). They count what MariaDB allocates through its own wrappers, resident or not, and miss glibc overhead, fragmentation and other libraries. Shown for reference only.':
+ const md=pf&&pf.source==='mariadb',mg=pf&&pf.source==='mongodb'||info.flavor==='mongodb',sn=mg?'MongoDB serverStatus':md?'MariaDB Memory_used':'Performance Schema',tn=mg?'tcmalloc allocated':md?'Memory_used':'PFS total',
+  pre0=mg?'not sampled':'before attach';
+ $('accn').innerHTML=mg?'mongod\'s side is its own <code>serverStatus</code>: <code>tcmalloc.generic.current_allocated_bytes</code> is every byte its tcmalloc has handed out and not had back (all allocations, not an instrumented subset), and the WiredTiger cache counts the pages and updates it holds. mhp\'s side is tcmalloc\'s own allocation samples, with their stacks; what the server counts beyond them (allocated before sampling was on, or by a thread whose sampler had not started yet) is listed apart as <i>not sampled</i>, without stacks.'+(pf&&pf.memory_used?' Resident (<code>mem.resident</code>): <b>'+B(pf.memory_used)+'</b>.':''):md?'MariaDB runs without Performance Schema here, so this side shows its own counters: the <code>Memory_used</code> status variable and each connection\'s <code>MEMORY_USED</code> (information_schema.PROCESSLIST). They count what MariaDB allocates through its own wrappers, resident or not, and miss glibc overhead, fragmentation and other libraries. Shown for reference only.':
   'Performance Schema is shown for reference only. It misses uninstrumented memory (glibc overhead and fragmentation, many libraries, some engine paths), and its sub-system names differ from mhp\'s.'+(pf&&pf.memory_used?' MariaDB\'s <code>Memory_used</code> status variable: <b>'+B(pf.memory_used)+'</b>.':'');
  const ours=[],kids=subAreas(v.by_area);Object.entries(v.by_subsys||{}).sort((a,b)=>b[1]-a[1]).forEach(e=>{ours.push(e);(kids[e[0]]||[]).forEach(k=>ours.push(k))});const theirs=Object.entries((pf||{}).by_area||{}).sort((a,b)=>b[1]-a[1]);
  const n=Math.max(ours.length,theirs.length),rows=[];
- for(let i=0;i<n;i++){const o=ours[i]||['',null],t=theirs[i]||['',null];rows.push(`<tr><td${o[2]?' class="sub"':''}>${esc(o[2]||o[0])}</td><td class="n">${o[1]==null?'':B(o[1])}</td><td>${esc(t[0])}</td><td class="n">${t[1]==null?'':B(t[1])}</td></tr>`)}
- $('acc').innerHTML=`<tr><th colspan=2>mhp (traced ${info.cmd==='run'||info.from_start?'from process start':'since attach '+esc((info.since||'').slice(11))}, by sub-system)</th><th colspan=2>${sn} (${md?'':'by area, '}since server start)</th></tr>
+ const bb=v.before_by_subsys||{};
+ for(let i=0;i<n;i++){const o=ours[i]||['',null],t=theirs[i]||['',null],pre=!o[2]&&bb[o[0]]>0?` <span style="color:var(--mut)" title="${mg?'counted by serverStatus beyond tcmalloc\'s samples: no stacks':'found by the heap scan at attach: allocated before mhp attached, not freed since'}">(${B(bb[o[0]])} ${pre0})</span>`:'';rows.push(`<tr><td${o[2]?' class="sub"':''}>${esc(o[2]||o[0])}</td><td class="n">${o[1]==null?'':B(o[1])+pre}</td><td>${esc(t[0])}</td><td class="n">${t[1]==null?'':B(t[1])}</td></tr>`)}
+ $('acc').innerHTML=`<tr><th colspan=2>mhp (traced ${info.cmd==='run'||info.from_start?'from process start':'since attach '+esc((info.since||'').slice(11))+(v.before_by_subsys?(mg?', plus what serverStatus counts beyond the samples':', plus what the heap scan found allocated before'):'')}, by sub-system)</th><th colspan=2>${sn} (${md?'':'by area, '}since server start)</th></tr>
   <tr><td><b>RSS</b> / anon</td><td class="n"><b>${B(p.rss)}</b> / ${B(p.anon)}</td><td><b>${tn}</b></td><td class="n"><b>${pf?B(pf.total):'n/a'}</b></td></tr>
-  <tr><td>traced live</td><td class="n">${v.has_trace?B(v.traced):'n/a'}</td><td>anon RSS not claimed by ${md?'Memory_used':'PFS'}</td><td class="n">${pf?B(p.anon-pf.total):''}</td></tr>`+
+  <tr><td>traced live</td><td class="n">${v.has_trace?B(v.traced):'n/a'}</td><td>anon RSS not ${mg?'allocated through tcmalloc (its free lists, metadata, other mappings)':'claimed by '+(md?'Memory_used':'PFS')}</td><td class="n">${pf?B(p.anon-pf.total):''}</td></tr>`+
+  (v.before_by_subsys?`<tr><td title="${esc((mg?info.heap_src:info.heap_scan)||'')}">${mg?'of which not covered by tcmalloc\'s samples (serverStatus totals minus the samples, no stacks)':'of which allocated before attach (heap scan: sizes and Performance Schema instruments, no stacks)'}</td><td class="n">${B(v.before||0)}</td><td></td><td></td></tr>`:'')+
   heapRows(v.heap)+
   `<tr><th colspan=4>sub-systems</th></tr>`+rows.join('');
 }
@@ -413,7 +444,7 @@ function pickArena(n,scroll){arPick=arPick===n?null:n;arenaPanel();if(scroll&&ar
 $('armap').onclick=e=>{const n=e.target.dataset&&e.target.dataset.n;if(n!=null)pickArena(+n,true)};
 $('art').onclick=e=>{const r=e.target.closest('tr[data-n]');if(r)pickArena(+r.dataset.n,false)};
 $('arall').onchange=arenaPanel;
-$('arr').onclick=()=>fetch('/arenas',{method:'POST'});
+$('arr').onclick=()=>fetch('/arenas',{method:'POST',headers:{'X-MHP':'1'}});
 // offline copies mhp took by itself (-peak): download buttons, and marks on the chart (also "this copy" offline)
 let marks=[];
 function loadPeaks(){fetch('/peaks').then(r=>r.json()).then(l=>{l=l||[];
@@ -553,20 +584,20 @@ function threads(v){
  if(grp){const m={};rows.forEach(t=>{const g=m[t.role]||(m[t.role]={role:t.role,comm:t.role,n:0,alive:true,live:0,growth:0,alloc_rate:0,free_rate:0,minflt_s:0,majflt_s:0,cpu:0});
    g.n++;['live','growth','alloc_rate','free_rate','minflt_s','majflt_s','cpu','fault_win','fault_rate'].forEach(k=>g[k]=(g[k]||0)+(t[k]||0))});rows=Object.values(m)}
  rows.sort((a,b)=>{const x=a[thSort],y=b[thSort];return (typeof x==='string'?String(x).localeCompare(y):(x-y))*thDir});
- const cols=[[grp?'n':'tid',grp?'threads':'TID'],['comm',grp?'role':'name'],['cpu','CPU%'],['minflt_s','minflt/s'],['majflt_s','majflt/s'],['live','live'],['growth','Δ '+v.growth_secs+'s'],['alloc_rate','alloc/s'],['free_rate','free/s']].concat(v.has_faults?[['fault_win','faulted Δ'],['fault_rate','fault B/s']]:[]).concat(v.pfs&&!grp?(v.pfs.source==='mariadb'?[['pfs_bytes','MEMORY_USED'],['pfs_name','connection (max used)']]:[['pfs_bytes','PFS bytes'],['pfs_name','PFS thread / connection']]):[]);
+ const cols=[[grp?'n':'tid',grp?'threads':'TID'],['comm',grp?'role':'name'],['cpu','CPU%'],['minflt_s','minflt/s'],['majflt_s','majflt/s'],['live','live'],['growth','Δ '+v.growth_secs+'s'],['alloc_rate','alloc/s'],['free_rate','free/s']].concat(v.has_faults?[['fault_win','faulted Δ'],['fault_rate','fault B/s']]:[]).concat(v.pfs&&!grp?(v.pfs.source==='mongodb'?[['pfs_name','$currentOp: connection, user, operation']]:v.pfs.source==='mariadb'?[['pfs_bytes','MEMORY_USED'],['pfs_name','connection (max used)']]:[['pfs_bytes','PFS bytes'],['pfs_name','PFS thread / connection']]):[]);
  if(v.pfs&&!grp)rows.forEach(t=>{t.pfs_bytes=t.pfs?t.pfs.bytes:0;t.pfs_name=t.pfs?t.pfs.name:''});
  $('thr').innerHTML='<tr>'+cols.map(c=>`<th class="s" data-k="${c[0]}">${c[1]}${thSort===c[0]?(thDir<0?' ▼':' ▲'):''}</th>`).join('')+'<th>live (2 min)</th><th>flt/s (2 min)</th></tr>'+
  rows.slice(0,800).map(t=>`<tr class="click ${t.alive?'':'dead'}" data-tid="${grp?'':t.tid}" data-role="${esc(t.role)}">
   <td class="n">${grp?t.n:t.tid}</td><td>${esc(t.comm)}${!grp&&t.role!==t.comm?` <span style="color:var(--mut)">${esc(t.role)}</span>`:''}${t.alive?'':' (exited)'}</td>
   <td class="n">${(t.cpu||0).toFixed(1)}</td><td class="n">${Math.round(t.minflt_s||0).toLocaleString()}</td><td class="n">${Math.round(t.majflt_s||0)}</td>
-  <td class="n">${v.has_trace?B(t.live):'–'}</td><td class="n">${v.has_trace?D(t.growth):'–'}</td><td class="n">${v.has_trace?B(t.alloc_rate)+'/s':'–'}</td><td class="n">${v.has_trace?B(t.free_rate)+'/s':'–'}</td>${v.has_faults?`<td class="n">${B(t.fault_win)}</td><td class="n">${B(t.fault_rate)}/s</td>`:''}${v.pfs&&!grp?`<td class="n">${t.pfs?B(t.pfs.bytes):'–'}</td><td>${t.pfs?esc(t.pfs.name)+(t.pfs.conn_id?` <span style="color:var(--mut)">#${t.pfs.conn_id} ${esc(t.pfs.user)} ${esc(t.pfs.command)}${t.pfs.max_bytes?' · max '+B(t.pfs.max_bytes):''}</span>`:''):''}</td>`:''}
+  <td class="n">${v.has_trace?B(t.live):'–'}</td><td class="n">${v.has_trace?D(t.growth):'–'}</td><td class="n">${v.has_trace?B(t.alloc_rate)+'/s':'–'}</td><td class="n">${v.has_trace?B(t.free_rate)+'/s':'–'}</td>${v.has_faults?`<td class="n">${B(t.fault_win)}</td><td class="n">${B(t.fault_rate)}/s</td>`:''}${v.pfs&&!grp&&v.pfs.source==='mongodb'?`<td>${t.pfs?esc(t.pfs.name)+` <span style="color:var(--mut)">${t.pfs.conn_id?'#'+t.pfs.conn_id:''} ${esc(t.pfs.user||'')} ${esc(t.pfs.command||'')}</span>`:''}</td>`:v.pfs&&!grp?`<td class="n">${t.pfs?B(t.pfs.bytes):'–'}</td><td>${t.pfs?esc(t.pfs.name)+(t.pfs.conn_id?` <span style="color:var(--mut)">#${t.pfs.conn_id} ${esc(t.pfs.user)} ${esc(t.pfs.command)}${t.pfs.max_bytes?' · max '+B(t.pfs.max_bytes):''}</span>`:''):''}</td>`:''}
   <td>${v.has_trace?spark(grp?{role:t.role}:{tid:t.tid},'live'):''}</td><td>${spark(grp?{role:t.role}:{tid:t.tid},'minflt_s')}</td></tr>`).join('');
  $('thr').querySelectorAll('th.s').forEach(th=>th.onclick=()=>{const k=th.dataset.k;thDir=thSort===k?-thDir:-1;thSort=k;store.set('thSort',k);threads(hist[hist.length-1])});
  $('thr').querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{if(!v.has_trace&&!v.has_faults)return;if(!v.has_trace)$('xm').value='faults_window';$('xtid').value=tr.dataset.tid;$('xrole').value=tr.dataset.tid?'':tr.dataset.role;focus=[];showTab('ex')});
 }
 
 // ---------- explore (flame / callers / tree) ----------
-const WRT=/^(_int_malloc|_int_realloc|__libc_malloc|malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|operator new|operator delete|my_malloc|my_realloc|my_raw_malloc|my_raw_realloc|my_internal_malloc|my_internal_realloc|my_memdup|my_strdup|my_once_alloc|__libc_|ut::detail::|ut::.*(alloc|new)|\[anon mmap\]|std::__new_allocator|std::allocator|Stateful_allocator|Ut_allocator)/;
+const WRT=/^(_int_malloc|_int_realloc|__libc_malloc|malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|operator new|operator delete|my_malloc|my_realloc|my_raw_malloc|my_raw_realloc|my_internal_malloc|my_internal_realloc|my_memdup|my_strdup|my_once_alloc|__libc_|ut::detail::|ut::.*(alloc|new)|\[anon mmap\]|std::__new_allocator|std::allocator|Stateful_allocator|Ut_allocator|tcmalloc::|TCMallocInternal|__wt_(calloc|malloc|realloc|realloc_noclear|memdup|strndup|buf_grow_worker|scr_alloc_func)\b|__realloc_func|mongo::mongoMalloc|mongo::mongoRealloc)/;
 const WR=new RegExp('^(\\[fault|'+WRT.source.slice(2)); // tables also hide the [fault: region] leaf
 let stacks=[],focus=[],rects=[],lastRoot=null;
 ['xm','xrole','xsub'].forEach(id=>$(id).onchange=()=>{focus=[];loadStacks()});
@@ -578,13 +609,15 @@ document.querySelectorAll('[data-clr]').forEach(b=>b.onclick=()=>{const i=$(b.da
 const srcCache=new Map();let srcFrame='',srcPin=false,srcTimer=0;
 function showSrc(name,pin){if(!name||srcPin&&!pin)return;if(name===srcFrame&&!pin)return;
  srcFrame=name;srcPin=!!pin;clearTimeout(srcTimer);
+ if(name.startsWith('[')){srcCache.set(name,{note:name==='[before attach]'?'memory allocated before mhp attached and not freed since, found by the heap scan: labelled by the Performance Schema instrument in its allocator header; no call stack':name==='[not sampled]'?'memory mongod\'s tcmalloc holds for it that no sample stands for (serverStatus totals minus the samples): allocated before sampling was switched on, or by a thread whose sampler had not started yet; no call stack':name.startsWith('[WiredTiger cache')?'the part of the not-sampled memory that WiredTiger\'s cache size (serverStatus) accounts for':name.startsWith('[memory/')?'a Performance Schema memory instrument (heap scan at attach: no call stack)':'not a function'})}
  srcTimer=setTimeout(async()=>{let r=srcCache.get(name);
   if(!r){renderSrc(name,null);try{r=await (await fetch('/source?f='+encodeURIComponent(name))).json()}catch(e){r={}}srcCache.set(name,r)}
   if(srcFrame===name)renderSrc(name,r)},pin?0:150)}
 function renderSrc(name,r){
  const head=srcPin?'<button id="srcx" title="unpin: follow the mouse again">× unpin</button> 📌 ':'';
- $('src').innerHTML=head+`<code>${esc(name)}</code> · `+(!r?'looking up source…':r.file?`${esc(r.file)}:${r.line}`+(r.links||[]).map(l=>
-  `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.name)}</a>`).join(''):'no source location (no debug info, or not a function)')+
+ $('src').innerHTML=head+`<code>${esc(name)}</code> · `+(!r?'looking up source…':r.note?esc(r.note):r.file?(r.also?`<span class="hint" title="functions that differ only in parameter or template types share one frame name, so mhp cannot tell which of them the samples were in">${r.also.length+1} functions with this name:</span> `:'')+
+  [r,...(r.also||[])].map(x=>`${esc(x.file)}:${x.line}`+(x.links||[]).map(l=>
+  `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.name)}</a>`).join('')).join(' · '):'no source location (no debug info, or not a function)')+
   (srcPin?'':' <span class="hint">· click the frame to pin</span>');
  if(srcPin)$('srcx').onclick=()=>{srcPin=false;srcFrame='';$('src').textContent='hover a frame for its source location · click to pin it'}}
 const rangeArgs=()=>$('xm').value.startsWith('range_')&&sel?{from:sel.from,to:sel.to}:{};
@@ -683,11 +716,11 @@ async function context(){let meta=[];try{meta=await (await fetch('/meta')).json(
 let tracerOn=true;
 function showTracer(){$('trc').textContent=tracerOn?'⏸ pause tracing':'▶ resume tracing (paused)';$('trc').classList.toggle('off',!tracerOn);pills()}
 $('offl').onclick=()=>download('/offline.html');
-$('trc').onclick=async()=>{const r=await fetch('/tracer?on='+(tracerOn?0:1),{method:'POST'});if(r.ok)tracerOn=!tracerOn;showTracer()};
+$('trc').onclick=async()=>{const r=await fetch('/tracer?on='+(tracerOn?0:1),{method:'POST',headers:{'X-MHP':'1'}});if(r.ok)tracerOn=!tracerOn;showTracer()};
 
 // ---------- main loop ----------
 function render(){const v=hist[hist.length-1];if(!v)return;masthead(v);
- if(tab==='ov'){gauges(v);stackRows($('top'),v.top,'t');stackRows($('grow'),v.growers,'g');accounting(v);arenaPanel();$('fltw').classList.toggle('hidden',!v.has_faults);if(v.has_faults){stackRows($('flt'),v.faulters,'f');$('fw').textContent='last '+v.growth_secs+' s'}$('gw').textContent='last '+v.growth_secs+' s';draw()}
+ if(tab==='ov'){gauges(v);stackRows($('top'),v.top,'t');stackRows($('grow'),v.growers,'g');accounting(v);arenaPanel();leakPanel();$('fltw').classList.toggle('hidden',!v.has_faults);if(v.has_faults){stackRows($('flt'),v.faulters,'f');$('fw').textContent='last '+v.growth_secs+' s'}$('gw').textContent='last '+v.growth_secs+' s';draw()}
  if(tab==='th')threads(v);
  fillSelect($('xrole'),(v.threads||[]).map(t=>t.role),'all roles');fillSelect($('xsub'),Object.keys(v.by_subsys||{}).concat(Object.keys(v.by_area||{})),'all sub-systems');
 }
@@ -703,7 +736,7 @@ fetch('/history').then(r=>r.json()).then(h=>{hist=h||[];
 const es=new EventSource('/events');
 es.onopen=()=>{$('st').className='pill ok';$('st').innerHTML='<i></i>live'};es.onerror=()=>{$('st').className='pill badp';$('st').innerHTML='<i></i>disconnected'};
 // like the server (live.Detail), only the newest 120 views keep their tables; older ones feed the chart only
-const slim=v=>{for(const k of ['threads','top','growers','faulters','tracers','pfs','heap'])delete v[k]};
+const slim=v=>{for(const k of ['threads','top','growers','faulters','tracers','pfs','heap','leaks'])delete v[k]};
 // colour theme: light by default, dark when chosen (kept in this browser, offline copies included)
 const isDark=()=>document.documentElement.dataset.theme==='dark';
 function syncTheme(){$('theme').textContent=isDark()?'☀ light':'☾ dark'}

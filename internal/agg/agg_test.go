@@ -119,3 +119,50 @@ func TestThreadEntryRole(t *testing.T) {
 		}
 	}
 }
+
+// Memory found by the heap scan at attach is live (totals, sub-systems, flame graphs) but never allocated in a
+// range; its growth starts at zero and only falls as it is freed.
+func TestBefore(t *testing.T) {
+	cls, _ := classify.New("")
+	a := New(cls, 60)
+	t0 := time.Unix(1000, 0)
+	st := []string{classify.BeforeAttach, "[memory/innodb/buf_buf_pool]"}
+	a.Snapshot(t0)
+	a.Ingest(model.Tick{Allocs: []model.AllocDelta{{Kind: model.KindBefore, Stack: st, Thread: classify.BeforeAttachThread, Alloc: 1000, N: 2}}})
+	a.Ingest(model.Tick{Allocs: []model.AllocDelta{{Stack: []string{"start_thread", "row_ins", "malloc"}, TID: 5, Alloc: 50}}})
+	v := a.Snapshot(t0.Add(time.Second))
+	if v.Traced != 1050 || v.Before != 1000 || v.BeforeBySubsys["InnoDB"] != 1000 || v.BySubsys["InnoDB"] != 1050 ||
+		v.ByArea["InnoDB · buffer pool"] != 1000 {
+		t.Fatalf("view: traced %d before %d %v %v %v", v.Traced, v.Before, v.BeforeBySubsys, v.BySubsys, v.ByArea)
+	}
+	if v.AllocRate != 50 {
+		t.Errorf("alloc rate %d: the scan is not an allocation", v.AllocRate)
+	}
+	var thr *live.ThreadRow
+	for i := range v.Threads {
+		if v.Threads[i].TID == 0 {
+			thr = &v.Threads[i]
+		}
+	}
+	if thr == nil || thr.Live != 1000 || thr.Comm != classify.BeforeAttachThread {
+		t.Errorf("before-attach thread row: %+v", thr)
+	}
+	if r := a.Range(Filter{Metric: "range_alloc", From: 0, To: t0.Add(time.Hour).UnixMilli()}); r.Alloc != 50 {
+		t.Errorf("range allocated %d, want 50 (the scan is not in ranges)", r.Alloc)
+	}
+	live := func(metric string) int64 {
+		var n int64
+		for _, w := range a.Stacks(Filter{Metric: metric, Subsys: "InnoDB · buffer pool"}) {
+			n += w.Value
+		}
+		return n
+	}
+	if live("live") != 1000 || live("growth") != 0 || live("alloc") != 0 {
+		t.Errorf("stacks: live %d growth %d alloc %d", live("live"), live("growth"), live("alloc"))
+	}
+	a.Ingest(model.Tick{Allocs: []model.AllocDelta{{Kind: model.KindBefore, Stack: st, Thread: classify.BeforeAttachThread, Free: 400}}})
+	v = a.Snapshot(t0.Add(2 * time.Second))
+	if v.Before != 600 || live("growth") != -400 || v.FreeRate != 0 {
+		t.Errorf("after a free: before %d growth %d free rate %d", v.Before, live("growth"), v.FreeRate)
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/PrzemekMalkowski/mhp/internal/agg"
 	"github.com/PrzemekMalkowski/mhp/internal/live"
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp/nethttp"
 )
 
 var testStacks = []agg.WeightedStack{
@@ -129,7 +130,7 @@ func TestReport(t *testing.T) {
 		},
 	}
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/report.html?from=3000&to=6000&download=1", nil))
+	nethttp.Handler(s.Handler()).ServeHTTP(rec, httptest.NewRequest("GET", "/report.html?from=3000&to=6000&download=1", nil))
 	out := rec.Body.String()
 	for _, want := range []string{"mhp-report-db1-", "Memory report", "percona-8.4.11-11 &lt;&amp;&gt;", "<svg", "By area",
 		"audit_log_filter::notify_event", `<iframe class="flame"`, "Raw folded stacks", "+32.0 MiB"} {

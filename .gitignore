@@ -10,6 +10,7 @@
 !/docs/
 !/LICENSE
 !/.goreleaser.yaml
+!/CHANGELOG.md
 
 # build outputs (bin/libmhp.so, bin/mhp; the embedded BPF objects and mhp.wasm.gz stay tracked: go build needs them)
 /bin/

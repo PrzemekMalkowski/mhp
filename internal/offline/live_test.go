@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PrzemekMalkowski/mhp/internal/minihttp/nethttp"
 	"github.com/PrzemekMalkowski/mhp/internal/web"
 )
 
@@ -50,10 +51,10 @@ func TestAgainstLive(t *testing.T) {
 	for _, tk := range sn.Agg.Ticks {
 		recs += len(tk.Recs)
 	}
-	t.Logf("page %.1f MB, snapshot %.1f MB gzipped; %d ticks, %d records, %d stacks, %d frames, %d source locations; decoded in %v",
+	t.Logf("page %.1f MB, snapshot %.1f MB compressed; %d ticks, %d records, %d stacks, %d frames, %d source locations; decoded in %v",
 		float64(len(page))/1e6, float64(len(raw))/1e6, len(sn.Agg.Ticks), recs, len(sn.Agg.Stacks), len(sn.Agg.Frames), len(sn.Sources),
 		time.Since(t0).Round(time.Millisecond))
-	h := srv.Handler()
+	h := nethttp.Handler(srv.Handler())
 	off := func(url string) []byte {
 		rec := httptest.NewRecorder()
 		t1 := time.Now()
