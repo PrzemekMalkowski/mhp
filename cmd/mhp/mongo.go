@@ -134,7 +134,10 @@ func mongoSources(pid int, o mongoOpts, sy *sym.Symbolizer, area func([]string) 
 		ms.SampleBytes = o.sampleBytes
 	}
 	info["server_version"] = func() string {
-		if ms.Version == "" {
+		switch {
+		case ms.PSMDBVersion != "":
+			return "PSMDB " + ms.PSMDBVersion
+		case ms.Version == "":
 			return ""
 		}
 		return "MongoDB " + ms.Version

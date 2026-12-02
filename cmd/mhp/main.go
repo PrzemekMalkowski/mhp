@@ -44,7 +44,7 @@ import (
 )
 
 // Version is mhp's version, shown by "mhp version", in the UI's Context tab and in reports.
-var Version = "0.2.1" // set from the git tag by release builds: -ldflags "-X main.Version=..."
+var Version = "0.2.2" // set from the git tag by release builds: -ldflags "-X main.Version=..."
 
 func usage() {
 	fmt.Fprint(os.Stderr, `mhp `+Version+`: Multi-dimensional Heap Profiler (MySQL, MariaDB, MongoDB)
@@ -150,7 +150,8 @@ func main() {
 	hub := live.NewHub(max(2, int(*retention / *interval)))
 	info := map[string]any{"cmd": cmd, "since": time.Now().Format("2006-01-02 15:04:05"), "retention_s": int(retention.Seconds()),
 		"history_views": max(2, int(*retention / *interval))}
-	srv := &web.Server{Hub: hub, Info: func() any {
+	srv := &web.Server{Hub: hub}
+	srv.Info = func() any {
 		out := map[string]any{}
 		for k, v := range info {
 			switch f := v.(type) { // evaluated per request (e.g. symbol sources)
@@ -163,8 +164,11 @@ func main() {
 			}
 			out[k] = v
 		}
+		if srv.Repos != nil { // the monitored server, for the header (MongoDB: server_version, from the server)
+			out["server"] = srv.Repos.Label()
+		}
 		return out
-	}}
+	}
 	if *record != "" {
 		go recorder(ctx, hub, *record)
 	}

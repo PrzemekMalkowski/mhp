@@ -56,6 +56,22 @@ func (r *SourceRepos) String() string {
 	return r.Flavor + "-" + r.Version
 }
 
+// Label is a short product name and version for the UI header: "PS for MySQL 8.4.11-11", "MySQL 9.7.4",
+// "MariaDB 11.8.10".
+func (r *SourceRepos) Label() string {
+	switch {
+	case r == nil:
+		return ""
+	case r.Flavor == "percona" && r.Release != "":
+		return "PS for MySQL " + r.Version + "-" + r.Release
+	case r.Flavor == "percona":
+		return "PS for MySQL " + r.Version
+	case r.Flavor == "mariadb":
+		return "MariaDB " + r.Version
+	}
+	return "MySQL " + r.Version
+}
+
 var (
 	reMariaDB  = regexp.MustCompile(`\x00(\d+\.\d+\.\d+)-MariaDB`)
 	rePercona  = regexp.MustCompile(`Percona Server \([^)]*\), Release '?(\d+)`)

@@ -44,6 +44,7 @@ type Source struct {
 	mu                       sync.Mutex
 	restore                  bool // mhp set the sampling interval: put it back to 0 on Restore
 	Version                  string
+	PSMDBVersion             string // buildInfo.psmdbVersion: set on Percona Server for MongoDB ("8.3.17-5")
 }
 
 func (s *Source) parseURI() error {
@@ -208,6 +209,7 @@ func (s *Source) run(cmd mongo.D) (mongo.M, error) {
 func (s *Source) setup() {
 	if r, err := s.run(mongo.D{{Key: "buildInfo", Val: 1}}); err == nil {
 		s.Version, _ = r["version"].(string)
+		s.PSMDBVersion, _ = r["psmdbVersion"].(string) // Percona Server for MongoDB only
 	}
 	r, err := s.run(mongo.D{{Key: "getParameter", Val: 1}, {Key: "heapProfilingSampleIntervalBytes", Val: 1}})
 	if err != nil {

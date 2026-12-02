@@ -159,7 +159,7 @@ td svg{color:var(--acc);filter:drop-shadow(0 0 3px rgba(var(--accr),.5))}
 #tip b,#tip code{color:var(--head);word-break:break-all}
 
 footer{display:flex;gap:14px;flex-wrap:wrap;padding:8px 14px 10px;border-top:1px solid var(--line);font-size:9.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--mut)}
-footer b{color:var(--ink2);font-weight:400}footer .spacer{flex:1}
+footer b{color:var(--ink2);font-weight:400}footer a{color:inherit;text-decoration:none;border-bottom:1px dotted currentColor}footer a:hover{color:var(--acc)}footer .spacer{flex:1}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
 </style></head><body>
 <header class="top">
@@ -262,7 +262,7 @@ footer b{color:var(--ink2);font-weight:400}footer .spacer{flex:1}
   <div class="tw"><table id="ctx"></table></div></div>
 </section>
 </main>
-<footer><span>mhp · <b>memory heap profiler</b></span><span id="clock"></span><span class="spacer"></span><span>a <b>DBrains</b> tool</span></footer>
+<footer><span><a href="https://github.com/PrzemekMalkowski/mhp" target="_blank" rel="noopener" title="mhp on GitHub">mhp</a> · <b>memory heap profiler</b></span><span id="clock"></span><span class="spacer"></span><span>a <b>DBrains</b> tool</span></footer>
 <div id="tip"></div>
 
 <script>
@@ -319,7 +319,7 @@ function pills(){
  h.className=(info.heap?'':'hidden ')+'pill '+(tracerOn?'ok':'warnp');
  h.innerHTML=`<i></i>heap · ${esc(tracerOn?src:'paused')}`;h.title=info.heap_src||'';
  f.className=(info.faults?'':'hidden ')+'pill ok';f.innerHTML='<i></i>faults · '+esc((info.fault_scope||'').split(',')[0]);f.title='page-fault stacks: '+(info.fault_scope||'');
- const sub=[info.cmd,info.pid?'pid '+info.pid:'',info.since?'since '+info.since.slice(11):''].filter(Boolean).join(' · ');
+ const sub=[info.cmd,info.server||info.server_version||'',info.pid?'pid '+info.pid:'',info.since?'since '+info.since.slice(11):''].filter(Boolean).join(' · ');
  if(sub)$('sub').textContent=sub}
 function stackRows(el,list,key){
  const F=key==='f',L=(list||[]).filter(r=>key!=='t'?r.growth>0:r.live>0);
