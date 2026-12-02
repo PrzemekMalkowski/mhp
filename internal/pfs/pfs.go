@@ -27,8 +27,18 @@ FROM performance_schema.threads t
 LEFT JOIN performance_schema.memory_summary_by_thread_by_event_name m ON m.THREAD_ID = t.THREAD_ID
 WHERE t.THREAD_OS_ID IS NOT NULL GROUP BY t.THREAD_ID`
 
-const areasQuery = `SELECT SUBSTRING_INDEX(EVENT_NAME,'/',2), SUM(CURRENT_NUMBER_OF_BYTES_USED)
-FROM performance_schema.memory_summary_global_by_event_name GROUP BY 1`
+// instrumentsQuery: every memory instrument holding something now (a few hundred rows); summed by area ("innodb")
+// for the accounting panel, and per instrument for the leak report.
+const instrumentsQuery = `SELECT EVENT_NAME, CURRENT_NUMBER_OF_BYTES_USED
+FROM performance_schema.memory_summary_global_by_event_name WHERE CURRENT_NUMBER_OF_BYTES_USED <> 0`
+
+// tablesQuery: row operations on the busiest user tables, compared with growing memory like the status counters
+// (memory held per table handle grows with the rows written through it). P_S counts them by default
+// (wait/io/table/sql/handler, setup_objects); the system schemas are left out by setup_objects anyway.
+const tablesQuery = `SELECT OBJECT_SCHEMA, OBJECT_NAME, COUNT_FETCH, COUNT_INSERT, COUNT_UPDATE, COUNT_DELETE
+FROM performance_schema.table_io_waits_summary_by_table
+WHERE OBJECT_TYPE = 'TABLE' AND COUNT_STAR > 0 AND OBJECT_SCHEMA NOT IN ('mysql','sys','performance_schema','information_schema')
+ORDER BY COUNT_STAR DESC LIMIT 12`
 
 // MariaDB (10.5+ has TID): what each connection's thread holds now and held at most, by its own accounting
 const mariaConnQuery = `SELECT TID, ID, USER, COMMAND, MEMORY_USED, MAX_MEMORY_USED FROM information_schema.PROCESSLIST`
@@ -144,16 +154,25 @@ func (s *Source) poll(ctx context.Context) (*model.PFSStats, error) {
 		st.ByArea["not per connection"] = st.MemoryUsed - conns
 		return st, nil
 	}
-	rows, err := s.query(ctx, areasQuery)
+	rows, err := s.query(ctx, instrumentsQuery)
 	if err != nil {
 		return nil, err
 	}
+	st.Instruments = map[string]int64{}
 	for _, r := range rows {
 		if len(r) == 2 {
 			n := num(r[1])
-			st.ByArea[strings.TrimPrefix(r[0], "memory/")] = n
+			area, _, _ := strings.Cut(strings.TrimPrefix(r[0], "memory/"), "/")
+			st.ByArea[area] += n
+			st.Instruments[r[0]] = n
 			st.Total += n
 		}
+	}
+	if rows, err := s.query(ctx, tablesQuery); err == nil {
+		if st.Counters == nil {
+			st.Counters = map[string]int64{}
+		}
+		tableCounters(st.Counters, rows)
 	}
 	rows, err = s.query(ctx, threadsQuery)
 	if err != nil {
@@ -183,6 +202,21 @@ func (s *Source) counters(ctx context.Context) map[string]int64 {
 		}
 	}
 	return c
+}
+
+// tableCounters adds tablesQuery's rows to c: "rows updated in db.t" and so on.
+func tableCounters(c map[string]int64, rows [][]string) {
+	for _, r := range rows {
+		if len(r) != 6 {
+			continue
+		}
+		t := r[0] + "." + r[1]
+		for i, what := range []string{"rows read from ", "rows inserted into ", "rows updated in ", "rows deleted from "} {
+			if n := num(r[2+i]); n > 0 {
+				c[what+t] = n
+			}
+		}
+	}
 }
 
 // setup connects once: finds the socket, asks for credentials when denied, and picks what to read.

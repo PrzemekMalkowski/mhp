@@ -29,8 +29,9 @@ const (
 	leakFrames   = 16
 	leakSpark    = 40
 	leakMinGrowB = 4 << 20
-	leakCoarse   = 5   // events/s: a counter that rose slower is too coarse to compare (ranks last)
-	leakRDiff    = 0.3 // an uneven counter's changes must follow the bytes' at least this well to rank by them
+	leakCoarse   = 5    // events/s: a counter that rose slower is too coarse to compare (ranks last)
+	leakRDiff    = 0.3  // an uneven counter's changes must follow the bytes' at least this well to rank by them
+	leakInStep   = 0.95 // R² of the bytes against an uneven counter: a suspect although the rate over time bent
 )
 
 type leakHist struct {
@@ -39,6 +40,7 @@ type leakHist struct {
 	t        []int64            // unix ms per point
 	live     map[int][]int32    // KiB per point, by stack id
 	counters []map[string]int64 // server counters at each point (nil: none known)
+	inst     map[string][]int32 // Performance Schema memory instruments: KiB per point, by event name
 	srv      [][3]int64         // server total, its cache part, the cache's configured maximum (-1: unknown)
 	srvName  string
 	report   *live.LeakReport
@@ -68,6 +70,32 @@ func (a *Agg) leakSample(now time.Time, perStack map[int]int64, traced int64) *l
 	}
 	var c map[string]int64
 	srv := [3]int64{-1, -1, -1}
+	if p := a.pfs; p != nil && p.Instruments != nil {
+		// every instrument holding memory is read, so one missing now holds none; one never seen before held none,
+		// except at the first reading (the server's accounting can come a little after the history starts)
+		first := h.inst == nil
+		if first {
+			h.inst = map[string][]int32{}
+		}
+		for name, v := range h.inst {
+			h.inst[name] = append(v, int32(p.Instruments[name]>>10))
+		}
+		for name, b := range p.Instruments {
+			if _, ok := h.inst[name]; !ok {
+				v := make([]int32, n+1)
+				for i := range v {
+					if first || i == n {
+						v[i] = int32(b >> 10)
+					}
+				}
+				h.inst[name] = v
+			}
+		}
+	} else {
+		for name, v := range h.inst { // no reading this time: carry the last one forward
+			h.inst[name] = append(v, v[len(v)-1])
+		}
+	}
 	if p := a.pfs; p != nil {
 		c = p.Counters
 		if p.Source == "mongodb" {
@@ -99,16 +127,37 @@ func (h *leakHist) thin() {
 		}
 	}
 	h.t, h.counters, h.srv = t, c, s
-	for sid, v := range h.live {
-		w := v[:0]
-		for i := range v {
-			if keep(i) {
-				w = append(w, v[i])
-			}
+	for _, m := range []map[int][]int32{h.live} {
+		for sid, v := range m {
+			m[sid] = thinned(v, keep)
 		}
-		h.live[sid] = w
+	}
+	for name, v := range h.inst {
+		h.inst[name] = thinned(v, keep)
 	}
 	h.step *= 2
+}
+
+func thinned(v []int32, keep func(int) bool) []int32 {
+	w := v[:0]
+	for i := range v {
+		if keep(i) {
+			w = append(w, v[i])
+		}
+	}
+	return w
+}
+
+// leakKey is a stack without its allocator frames (model.AllocFrame), root first, joined by NUL: stacks that differ
+// only in how the memory was obtained (mem_heap_alloc or mem_heap_dup, a different malloc path) share it.
+func leakKey(frames []string) string {
+	kept := make([]string, 0, len(frames))
+	for _, f := range frames {
+		if !model.AllocFrame.MatchString(f) {
+			kept = append(kept, f)
+		}
+	}
+	return strings.Join(kept, "\x00")
 }
 
 // fit is the least-squares line of y over x: slope and R².
@@ -193,8 +242,14 @@ func (h *leakHist) series(name string, y []float64, minGrow int64) (s live.LeakS
 // i is the first point after the drop (0: none).
 func (h *leakHist) release(y []float64, minGrow int64) (i int, drop int64) {
 	n := len(y)
+	// highest level held before each point: a release is large next to it too, so a wobble of a few MiB right after
+	// a big release (memory/innodb/memory going 6 -> 2 MiB) does not pass for the release
+	peak := make([]float64, n)
+	for j := 1; j < n; j++ {
+		peak[j] = max(peak[j-1], y[j-1])
+	}
 	for j := n - 1; j > 0; j-- {
-		if d := y[j-1] - y[j]; d >= float64(minGrow) && d >= y[j-1]/4 {
+		if d := y[j-1] - y[j]; d >= float64(minGrow) && d >= y[j-1]/4 && d >= peak[j]/4 {
 			if n-j >= leakMinPts && time.Duration(h.t[n-1]-h.t[j])*time.Millisecond >= leakMinSpan/2 {
 				return j, int64(d)
 			}
@@ -207,6 +262,30 @@ func (h *leakHist) release(y []float64, minGrow int64) (i int, drop int64) {
 // growing tells a leak suspect: grew since from by more than noise, at a steady rate.
 func (h *leakHist) growing(s live.LeakSeries, y []float64, from int, minGrow int64) bool {
 	return s.Rate > 0 && s.R2 >= leakR2 && int64(y[len(y)-1]-y[from]) >= minGrow
+}
+
+// suspect tells a leak suspect, with its per-event fits: it grew steadily over time, or, when the load changed
+// (the rate over time bends with it), it grew in step with a server counter whose rate varied: the bytes follow the
+// counter (R² against it ≥ leakInStep) and their changes follow its changes.
+func (h *leakHist) suspect(s live.LeakSeries, y []float64, from int, minGrow int64) (ok bool, pe []live.PerEvent, note string) {
+	if h.growing(s, y, from, minGrow) {
+		return true, h.perEvent(y, from), ""
+	}
+	if s.Rate <= 0 || int64(y[len(y)-1]-y[from]) < minGrow {
+		return false, nil, ""
+	}
+	pe = h.perEvent(y, from)
+	if len(pe) == 0 || pe[0].Steady || pe[0].RDiff < leakRDiff || pe[0].R*pe[0].R < leakInStep {
+		return false, nil, ""
+	}
+	return true, pe, fmt.Sprintf("grows in step with %s (R² %.2f against it) while its rate over time changed with the load", pe[0].Counter, pe[0].R*pe[0].R)
+}
+
+func joinNotes(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "; " + b
 }
 
 // releaseNote says what a release before the regrowth means.
@@ -252,7 +331,16 @@ func (a *Agg) leakReport(traced int64) *live.LeakReport {
 	}
 	areaY := map[string][]float64{}
 	areaSub := map[string]string{}
-	var rows, bounded []live.LeakRow
+	// growing stacks, grouped: one leak often shows as a few stacks that differ only in allocator frames, or by a
+	// helper the code calls for part of the memory (multi_value_data::copy duplicates the values with mem_heap_dup
+	// and allocates their array through multi_value_data::alloc). Each group is one row.
+	type group struct {
+		key     string
+		sids    []int
+		y       []float64
+		suspect bool // a member is a suspect on its own (the others only grew)
+	}
+	groups := map[string]*group{}
 	for sid, v := range h.live {
 		si := a.stacks[sid]
 		y := make([]float64, n)
@@ -267,27 +355,101 @@ func (a *Agg) leakReport(traced int64) *live.LeakReport {
 		for i := range y {
 			ay[i] += y[i]
 		}
+		// suspects, and stacks that grew as much without being steady on their own (a helper's share of a leak
+		// can wobble more than the leak): those count only with a suspect, or summed with others
 		s, from := h.series("", y, minGrow)
-		if !h.growing(s, y, from, minGrow) {
+		ok := h.growing(s, y, from, minGrow)
+		if !ok {
+			if ok, _, _ = h.suspect(s, y, from, minGrow); !ok && (s.Rate <= 0 || int64(y[n-1]-y[from]) < minGrow) {
+				continue
+			}
+		}
+		k := leakKey(si.frames)
+		g := groups[k]
+		if g == nil {
+			g = &group{key: k, y: make([]float64, n)}
+			groups[k] = g
+		}
+		g.sids = append(g.sids, sid)
+		g.suspect = g.suspect || ok
+		for i := range y {
+			g.y[i] += y[i]
+		}
+	}
+	// a group one frame deeper than another (its caller's own stack) joins it, deepest first
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if di, dj := strings.Count(keys[i], "\x00"), strings.Count(keys[j], "\x00"); di != dj {
+			return di > dj
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys {
+		i := strings.LastIndex(k, "\x00")
+		if i < 0 {
 			continue
 		}
-		fr := si.frames
-		if len(fr) > leakFrames {
-			fr = fr[len(fr)-leakFrames:]
+		// a suspect does not join a parent that only grew: the parent may be a generic caller
+		if p, g := groups[k[:i]], groups[k]; p != nil && (p.suspect || !g.suspect) {
+			p.suspect = p.suspect || g.suspect
+			p.sids = append(p.sids, g.sids...)
+			for j := range p.y {
+				p.y[j] += g.y[j]
+			}
+			delete(groups, k)
 		}
-		row := live.LeakRow{Stack: fr, Subsystem: si.subsys, Area: si.area, LeakSeries: s, State: "growing", Note: releaseNote(s)}
-		if al := alloc[sid]; al > 0 {
-			row.Freed = float64(free[sid]) / float64(al)
+	}
+	var rows, bounded []live.LeakRow
+	for _, k := range keys {
+		g := groups[k]
+		if g == nil {
+			continue
 		}
-		if ag, ok := a.ages[sid]; ok {
-			row.Ages = ag[:]
+		y := g.y
+		s, from := h.series("", y, minGrow)
+		ok, pe, inStep := h.suspect(s, y, from, minGrow)
+		if !ok {
+			continue
+		}
+		// shown: the group's own stack (not a deeper one folded in) that holds the most
+		rep, repLive := g.sids[0], int64(-1)
+		var al, fr int64
+		var ages []int64
+		for _, sid := range g.sids {
+			if v := h.live[sid]; leakKey(a.stacks[sid].frames) == g.key && int64(v[n-1]) > repLive {
+				rep, repLive = sid, int64(v[n-1])
+			}
+			al, fr = al+alloc[sid], fr+free[sid]
+			if ag, ok := a.ages[sid]; ok {
+				if ages == nil {
+					ages = make([]int64, len(ag))
+				}
+				for i := range ag {
+					ages[i] += ag[i]
+				}
+			}
+		}
+		si := a.stacks[rep]
+		frames := si.frames
+		if len(frames) > leakFrames {
+			frames = frames[len(frames)-leakFrames:]
+		}
+		row := live.LeakRow{Stack: frames, Subsystem: si.subsys, Area: si.area, LeakSeries: s, State: "growing", Note: joinNotes(releaseNote(s), inStep), Ages: ages}
+		if len(g.sids) > 1 {
+			row.Merged = len(g.sids)
+		}
+		if al > 0 {
+			row.Freed = float64(fr) / float64(al)
 		}
 		if note := cb.boundedBy(si.frames, si.subsys, si.area); note != "" {
 			row.State, row.Note = "bounded", note
 			bounded = append(bounded, row)
 			continue
 		}
-		row.PerEvent = h.perEvent(y, from)
+		row.PerEvent = pe
 		rows = append(rows, row)
 	}
 	byRate := func(l []live.LeakRow) {
@@ -299,21 +461,39 @@ func (a *Agg) leakReport(traced int64) *live.LeakReport {
 	var arows, abounded []live.LeakRow
 	for area, y := range areaY {
 		s, from := h.series("", y, minGrow)
-		if !h.growing(s, y, from, minGrow) {
+		ok, pe, inStep := h.suspect(s, y, from, minGrow)
+		if !ok {
 			continue
 		}
-		row := live.LeakRow{Subsystem: areaSub[area], Area: area, LeakSeries: s, State: "growing", Note: releaseNote(s)}
+		row := live.LeakRow{Subsystem: areaSub[area], Area: area, LeakSeries: s, State: "growing", Note: joinNotes(releaseNote(s), inStep)}
 		if note := cb.boundedBy(nil, areaSub[area], area); note != "" {
 			row.State, row.Note = "bounded", note
 			abounded = append(abounded, row)
 			continue
 		}
-		row.PerEvent = h.perEvent(y, from)
+		row.PerEvent = pe
 		arows = append(arows, row)
 	}
 	byRate(arows)
 	byRate(abounded)
 	r.Areas = append(append(r.Areas, arows...), abounded...)
+	// the server's own accounting per instrument (Performance Schema): an independent check of the samples, by the
+	// instrument the server's code allocates under (memory/innodb/memory: InnoDB's mem_heap_* heaps)
+	var prows []live.LeakRow
+	for name, v := range h.inst {
+		y := make([]float64, n)
+		for i, kib := range v {
+			y[i] = float64(int64(kib) << 10)
+		}
+		s, from := h.series(name, y, minGrow)
+		ok, pe, inStep := h.suspect(s, y, from, minGrow)
+		if !ok {
+			continue
+		}
+		prows = append(prows, live.LeakRow{Area: "Performance Schema", LeakSeries: s, State: "growing", Note: joinNotes(releaseNote(s), inStep), PerEvent: pe})
+	}
+	byRate(prows)
+	r.PFS = prows[:min(len(prows), leakRows)]
 	return r
 }
 
@@ -403,6 +583,8 @@ func (h *leakHist) perEvent(y []float64, from int) []live.PerEvent {
 			sc = rl - 3
 		case pe.Steady || pe.RDiff < leakRDiff:
 			sc = rl - 1.5
+		case strings.HasPrefix(name, "Bytes_"):
+			sc -= 0.03 // bytes, not events: on a tie (one statement, so many bytes) the events go first
 		}
 		out, score = append(out, pe), append(score, sc)
 	}
@@ -428,7 +610,9 @@ next:
 				continue next
 			}
 		}
-		if len(best) < 3 {
+		// when the load varied and one counter's changes follow the bytes', only those that follow about as well
+		// are worth showing: the steady and unrelated ones say nothing more (mhp's own polls make some tick)
+		if len(best) < 3 && (len(best) == 0 || score[idx[0]] < leakRDiff || score[i] >= max(leakRDiff, score[idx[0]]-0.25)) {
 			best = append(best, p)
 		}
 	}

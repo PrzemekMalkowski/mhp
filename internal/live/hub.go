@@ -89,6 +89,8 @@ type LeakReport struct {
 	Stacks  []LeakRow   `json:"stacks"`         // growing first (fastest first), then bounded ones
 	Areas   []LeakRow   `json:"areas"`          // the same per sub-system · area (no stack)
 	Server  *LeakSeries `json:"server,omitempty"`
+	// PFS: Performance Schema memory instruments that grew steadily (Name is the instrument)
+	PFS []LeakRow `json:"pfs,omitempty"`
 }
 
 type LeakRow struct {
@@ -99,7 +101,10 @@ type LeakRow struct {
 	// Freed is the part of the bytes sampled since attach that was freed again (a leak: about 0)
 	Freed float64 `json:"freed"`
 	// Ages: live sampled bytes allocated < 1 min ago, 1-10 min, 10-60 min, longer (model.AgeBuckets)
-	Ages     []int64    `json:"ages,omitempty"`
+	Ages []int64 `json:"ages,omitempty"`
+	// Merged: how many stacks the row stands for (one leak reached through different allocator frames or a
+	// helper one frame deeper), when more than one; Stack is the one of them that holds the most
+	Merged   int        `json:"merged,omitempty"`
 	PerEvent []PerEvent `json:"per_event,omitempty"`
 	// State: "growing" (a leak suspect), or "bounded" (a cache below its configured size: Note says which)
 	State string `json:"state"`
@@ -157,7 +162,8 @@ const Detail = 120
 
 func (v *View) slim() {
 	// Arenas stay: one reading per 30 s or more, for the arenas panel at a selected time (ArenasAt)
-	v.Threads, v.Top, v.Growers, v.Faulters, v.Tracers, v.PFS, v.Heap, v.Leaks = nil, nil, nil, nil, nil, nil, nil, nil
+	// Heap stays too: a few numbers, charted over time (the allocator's free memory next to RSS)
+	v.Threads, v.Top, v.Growers, v.Faulters, v.Tracers, v.PFS, v.Leaks = nil, nil, nil, nil, nil, nil, nil
 }
 
 func NewHub(capacity int) *Hub {

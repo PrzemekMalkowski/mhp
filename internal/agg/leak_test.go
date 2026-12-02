@@ -229,3 +229,143 @@ func TestLeakAfterRelease(t *testing.T) {
 		t.Errorf("want about 160 bytes per Com_update after the release: %+v", row.PerEvent)
 	}
 }
+
+// TestLeakMergedAndPFS: PS-12266 / MySQL Bug #121976. One leak, two stacks: multi_value_data::copy duplicates the
+// values through mem_heap_dup and allocates their array through multi_value_data::alloc. They are one row, shown
+// from multi_value_data::copy; the bytes follow the rows updated in one table, not Com_update (another table's
+// updates come and go), and Performance Schema's memory/innodb/memory grows alongside.
+func TestLeakMergedAndPFS(t *testing.T) {
+	cls, _ := classify.NewFor("", "mysql")
+	a := New(cls, 60)
+	base := []string{"start_thread", "handle_connection", "row_update_for_mysql_using_upd_graph", "row_upd_step", "row_upd_clust_step", "row_upd_store_row", "dfield_multi_value_dup", "multi_value_data::copy"}
+	dup := append(append([]string{}, base...), "mem_heap_dup", "mem_heap_add_block", "mem_heap_create_block", "malloc")
+	arr := append(append([]string{}, base...), "multi_value_data::alloc", "mem_heap_zalloc", "mem_heap_add_block", "mem_heap_create_block", "malloc")
+	t0 := time.Unix(1_800_000_000, 0)
+	var leaky, ok, held int64
+	var v live.View
+	for s := 0; s <= 600; s += 5 {
+		now := t0.Add(time.Duration(s) * time.Second)
+		n := 1500 + int64(600*math.Sin(float64(s)/40)) // t_leak updates in these 5 s
+		leaky += n
+		ok += 1500 + int64(1200*math.Cos(float64(s)/23)) // t_ok updates vary on their own
+		held += n * 2800
+		a.Ingest(model.Tick{T: now, Allocs: []model.AllocDelta{
+			{Stack: dup, TID: -1, Alloc: n * 2200},
+			{Stack: arr, TID: -1, Alloc: n * 600},
+		}, PFS: &model.PFSStats{Source: "performance_schema", Total: 1 << 30,
+			Counters:    map[string]int64{"Com_update": leaky + ok, "Questions": leaky + ok, "Bytes_received": 900 * (leaky + ok), "Connections": int64(s / 5), "rows updated in db.t_leak": leaky, "rows updated in db.t_ok": ok},
+			Instruments: map[string]int64{"memory/innodb/memory": 1<<20 + held, "memory/sql/THD::main_mem_root": 3 << 20}}})
+		v = a.Snapshot(now)
+	}
+	r := v.Leaks
+	if r == nil || len(r.Stacks) != 1 {
+		t.Fatalf("want the two stacks as one row: %+v", r)
+	}
+	row := r.Stacks[0]
+	t.Logf("%s merged %d live %d per event %+v", row.Stack[len(row.Stack)-5:], row.Merged, row.Live, row.PerEvent)
+	if row.Merged != 2 || row.Stack[len(row.Stack)-5] != "multi_value_data::copy" || row.Freed != 0 {
+		t.Errorf("want 2 stacks merged, shown through mem_heap_dup: %+v", row)
+	}
+	if len(row.PerEvent) != 1 || row.PerEvent[0].Counter != "rows updated in db.t_leak" || math.Abs(row.PerEvent[0].Bytes-2800) > 50 {
+		t.Errorf("want only ~2800 B per row updated in db.t_leak: %+v", row.PerEvent)
+	}
+	if len(r.PFS) != 1 || r.PFS[0].Name != "memory/innodb/memory" || r.PFS[0].Growth < 300<<20 {
+		t.Errorf("want memory/innodb/memory growing: %+v", r.PFS)
+	}
+}
+
+// TestPerEventBytesTie: one statement brings so many bytes, so Bytes_received fits exactly as well as Com_update;
+// the statements go first.
+func TestPerEventBytesTie(t *testing.T) {
+	h := &leakHist{}
+	var y []float64
+	var c int64
+	for i := 0; i < 20; i++ {
+		c += 2000 + int64(i%4)*900
+		h.t = append(h.t, int64(i)*10000)
+		h.counters = append(h.counters, map[string]int64{"Bytes_received": c * 2400, "Com_update": c})
+		y = append(y, float64(c)*1000)
+	}
+	if pe := h.perEvent(y, 0); len(pe) == 0 || pe[0].Counter != "Com_update" {
+		t.Fatalf("want Com_update first: %+v", pe)
+	}
+}
+
+// TestLeakInStep: the load drops to a fiftieth (8 threads, then 2 with other work in between), so the leak's
+// rate over time bends and a straight line over time fits badly; it still keeps 2.8 KB per row updated in one
+// table, whose rate varied. A suspect, with a note saying why.
+func TestLeakInStep(t *testing.T) {
+	cls, _ := classify.NewFor("", "mysql")
+	a := New(cls, 60)
+	st := []string{"start_thread", "handle_connection", "row_upd_store_row", "dfield_multi_value_dup", "multi_value_data::copy", "mem_heap_dup", "mem_heap_add_block", "mem_heap_create_block", "malloc"}
+	t0 := time.Unix(1_800_000_000, 0)
+	var upd, other int64
+	var v live.View
+	for s := 0; s <= 360; s += 5 {
+		now := t0.Add(time.Duration(s) * time.Second)
+		n := int64(5000)
+		if s > 250 { // inside the recent half, which the rate over time is fitted on
+			n = 100
+		}
+		n += int64(s*37%11) * 30
+		upd += n
+		other += 5000
+		a.Ingest(model.Tick{T: now, Allocs: []model.AllocDelta{{Stack: st, TID: -1, Alloc: n * 2800}},
+			PFS: &model.PFSStats{Total: 1 << 30, Counters: map[string]int64{"rows updated in db.t_leak": upd, "Com_select": other}}})
+		v = a.Snapshot(now)
+	}
+	r := v.Leaks
+	if r == nil || len(r.Stacks) != 1 {
+		t.Fatalf("want one suspect: %+v", r)
+	}
+	row := r.Stacks[0]
+	t.Logf("R² over time %.2f · %s · %+v", row.R2, row.Note, row.PerEvent)
+	if row.R2 >= leakR2 || !strings.Contains(row.Note, "grows in step with rows updated in db.t_leak") {
+		t.Errorf("want a bent series found through its counter: %+v", row)
+	}
+}
+
+// TestLeakHelperJoins: the helper's share of a leak wobbles (it also holds working memory that comes and goes), so
+// alone it is no suspect; it still joins the leak's row.
+func TestLeakHelperJoins(t *testing.T) {
+	cls, _ := classify.NewFor("", "mysql")
+	a := New(cls, 60)
+	base := []string{"start_thread", "handle_connection", "row_upd_store_row", "dfield_multi_value_dup", "multi_value_data::copy"}
+	dup := append(append([]string{}, base...), "mem_heap_dup", "mem_heap_create_block", "malloc")
+	arr := append(append([]string{}, base...), "multi_value_data::alloc", "mem_heap_zalloc", "mem_heap_create_block", "malloc")
+	t0 := time.Unix(1_800_000_000, 0)
+	var v live.View
+	for s := 0; s <= 600; s += 5 {
+		now := t0.Add(time.Duration(s) * time.Second)
+		d := []model.AllocDelta{{Stack: dup, TID: -1, Alloc: 4 << 20}, {Stack: arr, TID: -1, Alloc: 1 << 20}}
+		if s/5%8 == 0 {
+			d[1].Alloc += 60 << 20 // working memory, held for 20 s
+		} else if s/5%8 == 4 {
+			d[1].Free = 60 << 20
+		}
+		a.Ingest(model.Tick{T: now, Allocs: d, PFS: &model.PFSStats{Total: 1 << 30}})
+		v = a.Snapshot(now)
+	}
+	r := v.Leaks
+	if r == nil || len(r.Stacks) != 1 || r.Stacks[0].Merged != 2 {
+		t.Fatalf("want one row of 2 stacks: %+v", r)
+	}
+}
+
+// TestReleaseWobble: right after a big release, a few MiB that come and go must not pass for the release.
+func TestReleaseWobble(t *testing.T) {
+	h := &leakHist{}
+	var y []float64
+	for i := 0; i < 30; i++ {
+		h.t = append(h.t, int64(i)*10000)
+		v := int64(i) * 20 << 20 // grows to 280 MiB, released at point 15, grows back
+		if i >= 15 {
+			v = int64(i-15) * 10 << 20
+		}
+		y = append(y, float64(v))
+	}
+	y[16], y[17] = 7<<20, 1<<20 // then 7 -> 1 MiB: 6 MiB, more than a quarter of what was held just before
+	if i, d := h.release(y, 4<<20); i != 15 || d < 270<<20 {
+		t.Fatalf("want the 280 MiB release at point 15, got %d MiB at %d", d>>20, i)
+	}
+}

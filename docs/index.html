@@ -79,6 +79,16 @@ WebAssembly, so it needs no server. Files are 3.6–14 MB; give them a few secon
   <p>The same workload on jemalloc: about the same live memory, 12.5 GiB RSS.</p>
   <div class="meta"><span>Percona Server 8.4.11</span><span>jemalloc</span></div>
  </a>
+ <a class="card" href="reports/mhp-ps8.4.11-PS-12266-multi-valued-index-leak.html">
+  <h3>Percona Server 8.4 · multi-valued index leak</h3>
+  <p>PS-12266 / MySQL Bug #121976: an <code>UPDATE</code> that changes a multi-valued JSON index on a row whose other
+  indexed virtual column is NULL keeps a copy of the array in the table handle until <code>FLUSH TABLES</code>, here
+  ~2.8 KB per row (32-element arrays, ~1 GB/h). Leak suspects finds <code>dfield_multi_value_dup &larr;
+  row_upd_store_row</code> with nothing freed, names the table (bytes per row updated in <code>t_leak</code>), and
+  Performance Schema's <code>memory/innodb/memory</code> agrees. At the FLUSH 398 MiB is released, but RSS stays:
+  the chart's allocator-free line shows glibc keeping it.</p>
+  <div class="meta"><span>Percona Server 8.4.11</span><span>mhp run</span><span class="hl">memory leak</span></div>
+ </a>
  <a class="card" href="reports/mhp-leak1h-psmdb-8.3.17-5-SERVER-135020.html">
   <h3>Percona Server for MongoDB 8.3 · leak</h3>
   <p>One hour on a secondary of a sharded cluster, with fast awaitable <code>hello</code> exhaust streams to speed up

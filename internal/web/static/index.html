@@ -196,7 +196,7 @@ footer b{color:var(--ink2);font-weight:400}footer .spacer{flex:1}
  <div class="rng hidden" id="rng"></div>
  <div id="lkw" class="panel hidden"><div class="ph"><span class="ix">L</span><h2>Leak suspects</h2><span class="hint" id="lkh">steady growth since attach</span></div>
   <div class="pb"><p class="note" id="lkn"></p></div>
-  <div class="tw"><table id="lka"></table></div><div class="tw"><table id="lks"></table></div></div>
+  <div class="tw"><table id="lka"></table></div><div class="tw"><table id="lks"></table></div><div class="tw"><table id="lkp"></table></div></div>
  <div class="cols">
   <div class="panel"><div class="ph"><span class="ix">03</span><h2>Top growers</h2><span class="hint" id="gw"></span></div><div class="tw"><table id="grow"></table></div></div>
   <div class="panel"><div class="ph"><span class="ix">04</span><h2>Top live stacks</h2><span class="hint">held now</span></div><div class="tw"><table id="top"></table></div></div>
@@ -334,7 +334,12 @@ const lkSpark=(s,w=90,h=22)=>{if(!s||s.length<2)return '';const lo=Math.min(...s
 const perH=r=>`${r>0?'+':''}${B(r*3600)}/h`;
 const ageBar=a=>{if(!a)return '';const t=a.reduce((x,y)=>x+y,0);if(!t)return '';const old=a[2]+a[3],cl=['rgba(var(--accr),.35)','rgba(var(--accr),.6)','rgba(var(--warmr),.7)','rgba(var(--badr),.75)'];
  return `<span title="live sampled bytes allocated < 1 min ago: ${B(a[0])}, 1-10 min: ${B(a[1])}, 10-60 min: ${B(a[2])}, longer: ${B(a[3])}" style="display:inline-flex;width:70px;height:9px;vertical-align:middle;border:1px solid var(--bd)">${a.map((x,i)=>`<i style="width:${100*x/t}%;background:${cl[i]}"></i>`).join('')}</span> ${(100*old/t).toFixed(0)} %`};
-const perEv=l=>(l||[]).map((p,i)=>`<span${i?' style="color:var(--mut)"':''} title="slope of live bytes over the counter; r = correlation of the two series${p.steady?'; the counter rose at an even rate, so any other steady counter fits as well: vary the load to tell them apart':`, r of their changes per point ${p.r_diff.toFixed(2)}`}">≈ ${p.bytes>=100?Math.round(p.bytes).toLocaleString():p.bytes.toFixed(1)} B per <code>${esc(p.counter)}</code>${p.steady?' (even rate)':''}</span>`).join('<br>');
+// the leak report's note on a suspect found by its counter rather than a straight line over time
+const inStep=x=>{const i=(x.note||'').indexOf('grows in step');return i<0?'':`<div class="note">${esc(x.note.slice(i))}</div>`};
+// counters whose changes follow the bytes' as well as the first one's are a tie: the load moved them together
+const perEv=l=>(l||[]).map((p,i)=>{const tie=i&&!p.steady&&!l[0].steady&&Math.abs(p.r_diff-l[0].r_diff)<0.02;return `<span${i&&!tie?' style="color:var(--mut)"':''} title="slope of live bytes over the counter; r = correlation of the two series${p.steady?'; the counter rose at an even rate, so any other steady counter fits as well: vary the load to tell them apart':`, r of their changes per point ${p.r_diff.toFixed(2)}`}${tie?'; fits exactly as well as the first: the load moved them together, so the history cannot tell them apart':''}">≈ ${p.bytes>=100?Math.round(p.bytes).toLocaleString():p.bytes.toFixed(1)} B per ${evName(p.counter)}${p.steady?' (even rate)':''}${tie?' <span style="color:var(--mut)">(fits as well)</span>':''}</span>`}).join('<br>');
+// a status counter (Com_update = Questions), or a table's row operations from P_S ("rows updated in db.t")
+const evName=c=>{const m=/^(rows (?:read from|inserted into|updated in|deleted from)) (.*)$/.exec(c);return m?`${m[1]} <code>${esc(m[2])}</code>`:`<code>${esc(c)}</code>`};
 function leakPanel(){
  let r=null;for(let i=hist.length-1;i>=0&&!r;i--)r=hist[i].leaks;
  $('lkw').classList.toggle('hidden',!r);if(!r)return;
@@ -346,11 +351,14 @@ function leakPanel(){
  $('lkn').innerHTML=n;
  const st=x=>x.state==='bounded'?`<span style="color:var(--mut)" title="${esc(x.note||'')}">bounded</span>`:'<b style="color:var(--warm)">growing</b>';
  $('lka').innerHTML=r.areas.length?`<tr><th>sub-system · area</th><th></th><th>live</th><th>growth</th><th>rate (recent)</th><th>R²</th><th>per event</th><th>state</th></tr>`+r.areas.map(x=>
-  `<tr${x.state==='bounded'?' style="opacity:.6"':''}><td>${esc(x.area)}${x.drop?`<div class="note">released ${B(x.drop)} at ${T(x.drop_at)}, growing again since</div>`:''}</td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`).join(''):'';
+  `<tr${x.state==='bounded'?' style="opacity:.6"':''}><td>${esc(x.area)}${x.drop?`<div class="note">released ${B(x.drop)} at ${T(x.drop_at)}, growing again since</div>`:''}${inStep(x)}</td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`).join(''):'';
  $('lks').innerHTML=r.stacks.length?`<tr><th>stack (leaf first)</th><th></th><th>live</th><th>growth</th><th>rate (recent)</th><th>R²</th><th title="of the bytes sampled since attach, the part freed again">freed</th><th title="live sampled bytes by age: < 1 min, 1-10 min, 10-60 min, longer; the share older than 10 min">age (> 10 min)</th><th>per event</th><th>state</th></tr>`+r.stacks.map(x=>{
   const fr=x.stack.slice().reverse().filter(f=>!WR.test(f)).slice(0,5);
-  return `<tr class="click" data-f="${esc(fr[0]||'')}"${x.state==='bounded'?' style="opacity:.6"':''}><td class="f">${esc(fr.join(' ← '))}<div class="note">${esc(x.area)}${x.drop?` · <b>released ${B(x.drop)} at ${T(x.drop_at)}</b>`:''}${x.note?' · '+esc(x.note):''}</div></td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td class="n">${(100*x.freed).toFixed(0)} %</td><td>${ageBar(x.ages)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`}).join(''):'';
+  return `<tr class="click" data-f="${esc(fr[0]||'')}"${x.state==='bounded'?' style="opacity:.6"':''}><td class="f">${esc(fr.join(' ← '))}<div class="note">${esc(x.area)}${x.merged?` · <span title="stacks with the same callers that differ only in allocator frames or in one helper at the leaf: one leak, one row; shown is the one holding the most">${x.merged} stacks</span>`:''}${x.drop?` · <b>released ${B(x.drop)} at ${T(x.drop_at)}</b>`:''}${x.note?' · '+esc(x.note):''}</div></td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td class="n">${(100*x.freed).toFixed(0)} %</td><td>${ageBar(x.ages)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`}).join(''):'';
  $('lks').querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{$('xq').value=tr.dataset.f;$('xv').value='callers';$('xm').value='live';focus=[];showTab('ex')});
+ const pf=r.pfs||[];
+ $('lkp').innerHTML=pf.length?`<tr><th title="the server's own accounting: an independent check of the samples, by the instrument its code allocates under">Performance Schema instrument</th><th></th><th>current</th><th>growth</th><th>rate (recent)</th><th>R²</th><th>per event</th><th>state</th></tr>`+pf.map(x=>
+  `<tr><td><code>${esc(x.name)}</code>${x.drop?`<div class="note">released ${B(x.drop)} at ${T(x.drop_at)}, growing again since</div>`:''}${inStep(x)}</td><td>${lkSpark(x.spark)}</td><td class="n">${B(x.live)}</td><td class="n">${D(x.growth)}</td><td class="n">${perH(x.rate)}</td><td class="n">${x.r2.toFixed(2)}</td><td>${perEv(x.per_event)}</td><td>${st(x)}</td></tr>`).join(''):'';
 }
 // the allocator's own statistics, taken inside the target by libmhp (glibc, jemalloc or tcmalloc)
 function heapRows(h){
@@ -467,7 +475,9 @@ function draw(){
  let mx=0;const stacks=pts.map(v=>{let c=0;return series.map(k=>on(k)?c+=Math.max(0,val(v,k)):c)});stacks.forEach(s=>mx=Math.max(mx,s[s.length-1]));
  const rss=dim!=='regions'&&on('#rss')?pts.map(v=>(v.proc||{}).rss||0):null;if(rss)rss.forEach(r=>mx=Math.max(mx,r));
  const hasPeak=dim!=='regions'&&pts.some(v=>v.traced_peak),peak=hasPeak&&on('#peak')?pts.map(v=>v.traced_peak||v.traced||0):null;if(peak)peak.forEach(p=>mx=Math.max(mx,p));
- const hasSwap=pts.some(v=>(v.proc||{}).swap>0),swap=hasSwap&&on('#swap')?pts.map(v=>(v.proc||{}).swap||0):null;if(swap)swap.forEach(p=>mx=Math.max(mx,p));mx=mx*1.1||1;
+ const hasSwap=pts.some(v=>(v.proc||{}).swap>0),swap=hasSwap&&on('#swap')?pts.map(v=>(v.proc||{}).swap||0):null;if(swap)swap.forEach(p=>mx=Math.max(mx,p));
+ // the allocator's free memory (still in RSS): after a release it shows where RSS went; only ticks that carry it
+ const hasAf=dim!=='regions'&&pts.some(v=>v.heap),afree=hasAf&&on('#afree')?pts.map(v=>v.heap?v.heap.free:null):null;if(afree)afree.forEach(p=>mx=Math.max(mx,p||0));mx=mx*1.1||1;
  // traced series are left out while tracing was paused (only frees arrive then); /proc-based ones continue
  const gap=i=>dim!=='regions'&&pts[i].paused,segs=[];for(let i=0,a=-1;i<=pts.length;i++){if(i<pts.length&&!gap(i)){if(a<0)a=i}else if(a>=0){segs.push([a,i-1]);a=-1}}
  const hasPause=pts.some(v=>v.paused);
@@ -484,6 +494,7 @@ function draw(){
    x.beginPath();line(a,b,i=>stacks[i][s]);x.strokeStyle=col;x.lineWidth=1.3;x.stroke();x.lineWidth=1}}
  if(rss){x.setLineDash([4,3]);x.strokeStyle=fg;x.globalAlpha=.8;x.beginPath();rss.forEach((r,i)=>i?x.lineTo(X(pts[i].t),Y(r)):x.moveTo(X(pts[i].t),Y(r)));x.stroke();x.setLineDash([]);x.globalAlpha=1}
  if(peak){x.strokeStyle=hi;x.lineWidth=1.5;x.beginPath();for(const [a,b] of segs)line(a,b,i=>peak[i]);x.stroke();x.lineWidth=1}
+ if(afree){x.setLineDash([6,2,1,2]);x.strokeStyle=css('--warm');x.lineWidth=1.5;x.beginPath();let up=false;afree.forEach((r,i)=>{if(r==null){up=false;return}up?x.lineTo(X(pts[i].t),Y(r)):x.moveTo(X(pts[i].t),Y(r));up=true});x.stroke();x.setLineDash([]);x.lineWidth=1}
  if(swap){x.setLineDash([1,3]);x.strokeStyle=css('--bad');x.lineWidth=1.5;x.beginPath();swap.forEach((r,i)=>i?x.lineTo(X(pts[i].t),Y(r)):x.moveTo(X(pts[i].t),Y(r)));x.stroke();x.setLineDash([]);x.lineWidth=1}
  for(const [r,a] of [[sel,.13],[drag,.09]]){if(!r)continue;const a0=Math.max(L,X(r.from));let b0=Math.min(L+w,X(r.to));if(b0<=a0){if(r.from<T0&&r.to>=T0)b0=a0+3;else continue}
   x.fillStyle=acc;x.globalAlpha=a;x.fillRect(a0,6,b0-a0,h);x.globalAlpha=1;x.strokeStyle=acc;x.shadowColor=acc;x.shadowBlur=6;x.strokeRect(a0+.5,6.5,b0-a0-1,h-1);x.shadowBlur=0}
@@ -502,9 +513,10 @@ function draw(){
   series.map((k,i)=>it(k,`<i style="background:${pal[i%pal.length]}"></i>${esc(k)} ${B(avg(v=>val(v,k)))}`)).join('')+
   (dim!=='regions'?it('#rss',`<span style="color:var(--fg)">- - -</span> RSS ${B(avg(v=>pr(v).rss||0))}`):'')+
   (hasPeak?it('#peak',`<i style="background:${hi};height:2px;box-shadow:0 0 6px ${hi}"></i>traced peak ${B(Math.max(...at.map(v=>v.traced_peak||v.traced||0)))}`,'highest traced live bytes within each tick, in event order: shows spikes allocated and freed between two ticks; over a range, the highest of them'):'')+
+  (hasAf?it('#afree',`<span style="color:var(--warm)">-·-</span> allocator free ${B(avg(v=>(v.heap||{}).free||0))}`,'free memory the allocator holds (glibc arenas, jemalloc dirty and active-page slack, tcmalloc caches): in RSS but not in use'):'')+
   (hasSwap?it('#swap',`<span style="color:var(--bad)">····</span> swap ${B(avg(v=>pr(v).swap||0))}`,'swapped-out bytes of the process (VmSwap)'):'')+
   (hasPause?`<span title="allocation tracing was paused from the toolbar: traced series are left out there; RSS and regions continue"><i style="background:rgba(var(--warmr),.3)"></i>tracing paused</span>`:'');
- lgKeys=[...series,...(dim!=='regions'?['#rss']:[]),...(hasPeak?['#peak']:[]),...(hasSwap?['#swap']:[])];
+ lgKeys=[...series,...(dim!=='regions'?['#rss']:[]),...(hasPeak?['#peak']:[]),...(hasAf?['#afree']:[]),...(hasSwap?['#swap']:[])];
 }
 // legend: click hides/shows an item, shift-click shows only it. On mousedown: the legend is redrawn every tick,
 // which would swallow a click whose mousedown and mouseup land on different copies.
@@ -597,7 +609,7 @@ function threads(v){
 }
 
 // ---------- explore (flame / callers / tree) ----------
-const WRT=/^(_int_malloc|_int_realloc|__libc_malloc|malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|operator new|operator delete|my_malloc|my_realloc|my_raw_malloc|my_raw_realloc|my_internal_malloc|my_internal_realloc|my_memdup|my_strdup|my_once_alloc|__libc_|ut::detail::|ut::.*(alloc|new)|\[anon mmap\]|std::__new_allocator|std::allocator|Stateful_allocator|Ut_allocator|tcmalloc::|TCMallocInternal|__wt_(calloc|malloc|realloc|realloc_noclear|memdup|strndup|buf_grow_worker|scr_alloc_func)\b|__realloc_func|mongo::mongoMalloc|mongo::mongoRealloc)/;
+const WRT=/^(_int_malloc|_int_realloc|__libc_malloc|malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|operator new|operator delete|my_malloc|my_realloc|my_raw_malloc|my_raw_realloc|my_internal_malloc|my_internal_realloc|my_memdup|my_strdup|my_once_alloc|__libc_|ut::detail::|ut::.*(alloc|new)|mem_heap_|\[anon mmap\]|std::__new_allocator|std::allocator|Stateful_allocator|Ut_allocator|tcmalloc::|TCMallocInternal|__wt_(calloc|malloc|realloc|realloc_noclear|memdup|strndup|buf_grow_worker|scr_alloc_func)\b|__realloc_func|mongo::mongoMalloc|mongo::mongoRealloc)/;
 const WR=new RegExp('^(\\[fault|'+WRT.source.slice(2)); // tables also hide the [fault: region] leaf
 let stacks=[],focus=[],rects=[],lastRoot=null;
 ['xm','xrole','xsub'].forEach(id=>$(id).onchange=()=>{focus=[];loadStacks()});

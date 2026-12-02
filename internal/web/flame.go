@@ -5,15 +5,15 @@ import (
 	"hash/fnv"
 	"html"
 	"io"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/PrzemekMalkowski/mhp/internal/agg"
+	"github.com/PrzemekMalkowski/mhp/internal/model"
 )
 
-// allocWrapper mirrors WRT in static/index.html: allocator frames hidden by "hide alloc wrappers".
-var allocWrapper = regexp.MustCompile(`^(_int_malloc|_int_realloc|__libc_malloc|malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|operator new|operator delete|my_malloc|my_realloc|my_raw_malloc|my_raw_realloc|my_internal_malloc|my_internal_realloc|my_memdup|my_strdup|my_once_alloc|__libc_|ut::detail::|ut::.*(alloc|new)|\[anon mmap\]|std::__new_allocator|std::allocator|Stateful_allocator|Ut_allocator)`)
+// allocWrapper: allocator frames hidden by "hide alloc wrappers" (WRT in static/index.html).
+var allocWrapper = model.AllocFrame
 
 type FlameOpts struct {
 	Title, Subtitle string

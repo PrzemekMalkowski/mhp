@@ -190,6 +190,9 @@ type PFSStats struct {
 	// Counters are cumulative server counters (connections opened, requests, statements...): what a growing stack
 	// is compared with, to tell how many bytes it keeps per event.
 	Counters map[string]int64 `json:"counters,omitempty"`
+	// Instruments: Performance Schema memory instruments holding memory now, by event name (memory/innodb/memory);
+	// the leak report fits them like stacks. Not sent to the UI (a few hundred per view).
+	Instruments map[string]int64 `json:"-"`
 }
 
 type PFSThread struct {

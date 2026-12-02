@@ -67,3 +67,11 @@ func TestServerSocketSelf(t *testing.T) {
 		t.Errorf("ServerSocket = %q", s)
 	}
 }
+
+func TestTableCounters(t *testing.T) {
+	c := map[string]int64{}
+	tableCounters(c, [][]string{{"ps12266", "t_leak", "0", "20000", "224504", "0"}, {"x", "short"}})
+	if len(c) != 2 || c["rows updated in ps12266.t_leak"] != 224504 || c["rows inserted into ps12266.t_leak"] != 20000 {
+		t.Fatalf("%v", c)
+	}
+}
