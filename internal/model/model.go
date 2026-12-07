@@ -60,6 +60,8 @@ type ThreadStat struct {
 	MinFlt uint64 `json:"minflt"`
 	MajFlt uint64 `json:"majflt"`
 	CPU    uint64 `json:"cpu"` // utime+stime, clock ticks
+	// Processor is the CPU the thread last ran on (stat field 39): with NUMA, the node it runs on
+	Processor int `json:"processor"`
 }
 
 // TracerStats is self-monitoring of an allocation tracer.
@@ -94,6 +96,80 @@ type Tick struct {
 	// Ages: the tracer's live samples by age, per stack (every track.AgeEvery; nil in other ticks). Replaces the
 	// previous report of the same tracer.
 	Ages []StackAge `json:"ages,omitempty"`
+	// NUMA: per-node memory and NUMA counters (procfs source, when NUMA is on)
+	NUMA *NUMAStats `json:"numa,omitempty"`
+	// Nodes: the NUMA node of the tracer's live samples, per stack (every track.NodeEvery when NUMA is on; nil in
+	// other ticks). Replaces the previous report of the same tracer.
+	Nodes *NodeReport `json:"nodes,omitempty"`
+}
+
+// NUMAStats is the NUMA view of the machine and of the process: memory per node, where allocations landed, and
+// page migrations. Rates are per second since the previous reading; page counts are converted to bytes.
+type NUMAStats struct {
+	T         int64      `json:"t"` // unix ms
+	Nodes     []NUMANode `json:"nodes"`
+	Balancing int        `json:"balancing"` // kernel.numa_balancing: 0 off, 1 NUMA balancing, 2 memory tiering (-1 unknown)
+	Sys       NUMARates  `json:"sys"`       // whole machine (/proc/vmstat)
+	// the process: resident bytes per node from numa_maps (read with smaps, so as often), in all and by region
+	// class; ProcT is when it was read (0: not yet, or smaps is off)
+	Proc        map[int]int64            `json:"proc,omitempty"`
+	ProcRegions map[string]map[int]int64 `json:"proc_regions,omitempty"`
+	ProcT       int64                    `json:"proc_t,omitempty"`
+	// pages NUMA balancing moved for the process's threads (sum of their numa_pages_migrated), bytes/s, and the
+	// main thread's preferred node (-1: none)
+	ProcMigrated float64 `json:"proc_migrated"`
+	Preferred    int     `json:"preferred"`
+	// the process's cgroup (v2): bytes per node (memory.numa_stat anon + file) and its migration rate (memory.stat)
+	Cgroup         string        `json:"cgroup,omitempty"`
+	CgroupNodes    map[int]int64 `json:"cgroup_nodes,omitempty"`
+	CgroupMigrated float64       `json:"cgroup_migrated,omitempty"`
+}
+
+// NUMANode is one node: its memory (meminfo) and its page allocation counters (numastat) as rates in bytes/s.
+// Hit: allocated here as intended; Miss: allocated here although another node was preferred (that one was full);
+// Foreign: meant for here but allocated elsewhere; Local / Other: allocated here for a task running on this node /
+// on another node.
+type NUMANode struct {
+	ID       int     `json:"id"`
+	CPUs     string  `json:"cpus"`
+	Distance []int   `json:"distance,omitempty"`
+	Total    int64   `json:"total"`
+	Free     int64   `json:"free"`
+	Anon     int64   `json:"anon"`
+	File     int64   `json:"file"`
+	Hit      float64 `json:"hit"`
+	Miss     float64 `json:"miss"`
+	Foreign  float64 `json:"foreign"`
+	Local    float64 `json:"local"`
+	Other    float64 `json:"other"`
+}
+
+// NUMARates are machine-wide NUMA balancing and migration rates (/proc/vmstat), bytes/s except HintFaults and
+// HintLocal (faults/s: NUMA balancing's sampling faults, and those that found the page already local).
+type NUMARates struct {
+	Migrated    float64 `json:"migrated"`     // numa_pages_migrated: moved by NUMA balancing
+	MigrateOK   float64 `json:"migrate_ok"`   // pgmigrate_success: moved for any reason (balancing, compaction, tiering)
+	MigrateFail float64 `json:"migrate_fail"` // pgmigrate_fail
+	HintFaults  float64 `json:"hint_faults"`
+	HintLocal   float64 `json:"hint_local"`
+	Promoted    float64 `json:"promoted"` // memory tiering: to a faster node
+	Demoted     float64 `json:"demoted"`  // ... to a slower one
+}
+
+// NodeReport is where a tracer's live samples are: per stack, bytes by NUMA node, found by asking the kernel
+// (move_pages without moving) for the node of a random page of each sampled allocation (and of random pages spread over
+// each tracked mapping). Node -1 is memory not resident: never touched, or swapped out.
+type NodeReport struct {
+	T      int64        `json:"t"` // unix ms
+	CostNs int64        `json:"cost_ns"`
+	Pages  int          `json:"pages"`  // pages asked about
+	Scaled bool         `json:"scaled"` // more samples than the budget: a spread of them stands for all
+	Stacks []StackNodes `json:"stacks"`
+}
+
+type StackNodes struct {
+	Stack []string
+	Bytes map[int]int64
 }
 
 // AgeBuckets are the upper bounds of the age buckets of StackAge (the last bucket is open).
@@ -106,14 +182,21 @@ type StackAge struct {
 	Bytes [len(AgeBuckets) + 1]int64
 }
 
-// ArenaStats is glibc's malloc_info() taken inside the target by libmhp: every arena's size and the free memory
-// glibc keeps in it. glibc returns memory to the OS only from the top of an arena (and from whole sub-heaps), so
-// free chunks below a live one stay in RSS until malloc_trim, unless their pages were never touched.
+// ArenaStats is the allocator's per-arena detail. glibc: malloc_info() taken inside the target by libmhp, every
+// arena's size and the free memory glibc keeps in it. glibc returns memory to the OS only from the top of an arena
+// (and from whole sub-heaps), so free chunks below a live one stay in RSS until malloc_trim, unless their pages were
+// never touched. jemalloc: mallctl's per-arena statistics, taken by libmhp (Arena's jemalloc fields; the glibc ones
+// stay zero). Google tcmalloc (MongoDB's serverStatus): no arenas, its caches per CPU instead (TC).
 type ArenaStats struct {
-	T         int64   `json:"t"` // unix ms
-	CostNs    int64   `json:"cost_ns"`
-	Truncated bool    `json:"truncated,omitempty"` // more arenas than fit the ring's aux area: the list is cut
-	Arenas    []Arena `json:"arenas"`
+	T int64 `json:"t"` // unix ms
+	// Allocator: "" for glibc (older readings have none), "jemalloc" or "tcmalloc"
+	Allocator string `json:"allocator,omitempty"`
+	CostNs    int64  `json:"cost_ns"`
+	// jemalloc: arenas configured (opt.narenas plus any made since); arenas never used are not listed
+	NArenas   int       `json:"narenas,omitempty"`
+	TC        *TCCaches `json:"tc,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"` // more arenas than fit the ring's aux area: the list is cut
+	Arenas    []Arena   `json:"arenas"`
 	// process-wide, from malloc_info's closing totals
 	MmapChunks int64 `json:"mmap_chunks"` // allocations served by their own mmap (not in any arena)
 	Mmapped    int64 `json:"mmapped"`
@@ -142,6 +225,55 @@ type Arena struct {
 	// Top is the arena's top chunk: free space at its end, counted in Free but not in the bins. glibc gives it back
 	// by itself once it exceeds the trim threshold (128 KiB, or twice the dynamic mmap threshold: up to 64 MiB).
 	Top int64 `json:"top"`
+
+	// jemalloc (bytes; jemalloc counts pages, converted with its page size)
+	Threads      int   `json:"threads,omitempty"`  // threads assigned to the arena
+	Active       int64 `json:"active,omitempty"`   // pages holding live allocations
+	Small        int64 `json:"small,omitempty"`    // allocated in small size classes (slabs)
+	Large        int64 `json:"large,omitempty"`    // allocated in large extents
+	Dirty        int64 `json:"dirty,omitempty"`    // freed pages not yet purged: in RSS, returned after dirty_decay_ms
+	Muzzy        int64 `json:"muzzy,omitempty"`    // purged lazily (MADV_FREE): the kernel takes them under pressure
+	Mapped       int64 `json:"mapped,omitempty"`   // mapped by the arena
+	Retained     int64 `json:"retained,omitempty"` // address space kept after its pages went back to the OS (not in RSS)
+	Resident     int64 `json:"resident,omitempty"` // resident pages, metadata included
+	Base         int64 `json:"base,omitempty"`     // metadata
+	DirtyDecayMs int64 `json:"dirty_decay_ms,omitempty"`
+	MuzzyDecayMs int64 `json:"muzzy_decay_ms,omitempty"`
+}
+
+// TCCaches is where Google tcmalloc (MongoDB 8.0+) keeps freed memory, from serverStatus({tcmalloc: 2}): a cache
+// per CPU when its per-CPU mode is on (else one per thread), then the transfer and central caches shared by all,
+// then the page heap. Held is everything it holds beyond what the server uses: these caches, its metadata, and
+// the space lost to rounding objects up to their size class.
+type TCCaches struct {
+	PerCPU       bool       `json:"per_cpu"`
+	MaxPerCPU    int64      `json:"max_per_cpu,omitempty"` // maxPerCPUCacheSizeBytes
+	ThreadCaches int64      `json:"thread_caches,omitempty"`
+	InUse        int64      `json:"in_use"`   // generic.bytes_in_use_by_app
+	Physical     int64      `json:"physical"` // generic.physical_memory_used
+	Held         int64      `json:"held"`     // tcmalloc.total_bytes_held (physical - in use)
+	CPUFree      int64      `json:"cpu_free"`
+	ThreadFree   int64      `json:"thread_free"`
+	TransferFree int64      `json:"transfer_free"` // transfer + sharded transfer caches
+	CentralFree  int64      `json:"central_free"`
+	PageHeapFree int64      `json:"pageheap_free"`
+	Unmapped     int64      `json:"unmapped"`
+	Metadata     int64      `json:"metadata"`
+	ReleaseRate  int64      `json:"release_rate"` // bytes/s tcmalloc returns to the OS in the background (0 = off)
+	CPUs         []CPUCache `json:"cpus,omitempty"`
+	// Warnings: mongod's startup warnings about its allocator (rseq keeping per-CPU caches off, THP settings)
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// CPUCache is one CPU's tcmalloc cache. The counters are per second since the previous reading (0 in the first).
+type CPUCache struct {
+	CPU       int     `json:"cpu"`
+	Used      int64   `json:"used"`      // free objects cached, ready for the next allocations on this CPU
+	Allocated int64   `json:"allocated"` // capacity given to its size classes
+	Capacity  int64   `json:"capacity"`
+	Overflow  float64 `json:"overflow,omitempty"`  // frees that found the cache full (objects went on to the shared caches)
+	Underflow float64 `json:"underflow,omitempty"` // allocations that found it empty
+	Reclaim   float64 `json:"reclaim,omitempty"`   // times an idle cache was emptied
 }
 
 // HeapStats is the allocator's own view of its heap, taken inside the target by libmhp: glibc (mallinfo2, all

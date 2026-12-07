@@ -53,7 +53,7 @@ func filter(r *minihttp.Request) agg.Filter {
 	tid, _ := strconv.Atoi(q.Get("tid"))
 	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
 	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
-	return agg.Filter{TID: tid, Role: q.Get("role"), Subsys: q.Get("subsys"), Metric: q.Get("metric"), From: from, To: to}
+	return agg.Filter{TID: tid, Role: q.Get("role"), Subsys: q.Get("subsys"), Node: q.Get("node"), Metric: q.Get("metric"), From: from, To: to}
 }
 
 type exportOpts struct {

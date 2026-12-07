@@ -52,15 +52,23 @@ footer a,.lead a{color:var(--acc)}
 
 <h2>Offline copies</h2>
 <p class="lead">Each one is the whole mhp UI with everything it kept, in one file: select time ranges on the chart,
-explore flame graphs, callers and call trees, check the glibc arenas, or export reports. It runs mhp's own code as
-WebAssembly, so it needs no server. Files are 3.6–14 MB; give them a few seconds to load.</p>
+explore flame graphs, callers and call trees, check the allocator's arenas and caches, or export reports. It runs mhp's own code as
+WebAssembly, so it needs no server. Files are 3.6–11 MB; give them a few seconds to load.</p>
 <div class="grid">
  <a class="card" href="reports/mhp-offline-ps9.7.2-airportdb-glibc.html">
-  <h3>Percona Server 9.7 · airportdb</h3>
-  <p>sysbench, then large UPDATEs, a <code>SELECT DISTINCT</code> building a 0.5 GiB temporary table, an index build
-  and a rolled-back 10M-row UPDATE. InnoDB is split into areas: MVCC old row versions, undo, row writes, DDL &amp; index builds.
-  To see the spike, select 18:01:08–18:01:20 UTC on the chart (the chart shows your local time).</p>
-  <div class="meta"><span>mhp run</span><span>glibc</span><span>debug symbols</span></div>
+  <h3>Percona Server 9.7 · airportdb · glibc</h3>
+  <p>sysbench, then large UPDATEs, a <code>SELECT DISTINCT</code> building a temporary table, an index build
+  and a rolled-back 10M-row UPDATE, on a two-node NUMA machine. InnoDB is split into areas: MVCC old row versions, undo,
+  row writes, DDL &amp; index builds. To see the spike, select 23:59:09–23:59:19 UTC on the chart (the chart shows your
+  local time). Panel 07 shows the 65 glibc arenas.</p>
+  <div class="meta"><span>mhp run</span><span>glibc</span><span>NUMA</span><span>debug symbols</span></div>
+ </a>
+ <a class="card" href="reports/mhp-offline-ps9.7.2-airportdb-jemalloc.html">
+  <h3>Percona Server 9.7 · airportdb · jemalloc</h3>
+  <p>The same workload with jemalloc under libmhp. Panel 07 shows jemalloc's 65 arenas: allocated small and large,
+  free space in active pages, dirty pages waiting for their 10 s decay, resident, retained and metadata.
+  The spike is at 00:08:58–00:09:08 UTC.</p>
+  <div class="meta"><span>mhp run</span><span>jemalloc</span><span>NUMA</span><span>debug symbols</span></div>
  </a>
  <a class="card" href="reports/mhp-offline-ps8.4.11-myrocks-blob-glibc-peak.html">
   <h3>MyRocks blob workload · glibc, at the peak</h3>
@@ -92,9 +100,10 @@ WebAssembly, so it needs no server. Files are 3.6–14 MB; give them a few secon
  <a class="card" href="reports/mhp-leak1h-psmdb-8.3.17-5-SERVER-135020.html">
   <h3>Percona Server for MongoDB 8.3 · leak</h3>
   <p>One hour on a secondary of a sharded cluster, with fast awaitable <code>hello</code> exhaust streams to speed up
-  upstream bug SERVER-135020. Memory outside the WiredTiger cache grows 558 MiB/h, and the Leak suspects panel finds
-  why: <code>CancellationSource</code> children under <code>AsyncDBClient::_withCancellation</code>, none of them freed.</p>
-  <div class="meta"><span>PSMDB 8.3.17-5</span><span>mhp watch</span><span>tcmalloc samples</span><span class="hl">memory leak</span></div>
+  upstream bug SERVER-135020. Memory outside the WiredTiger cache grows 562 MiB/h, and the Leak suspects panel finds
+  why: <code>CancellationSource</code> children under <code>AsyncDBClient::_withCancellation</code>, none of them freed.
+  With tcmalloc's per-CPU caches on, panel 07 shows each CPU's cache by NUMA node.</p>
+  <div class="meta"><span>PSMDB 8.3.17-5</span><span>mhp watch</span><span>tcmalloc samples</span><span>tcmalloc caches</span><span class="hl">memory leak</span></div>
  </a>
 </div>
 

@@ -26,7 +26,7 @@ enum { C_UNKNOWN, C_ANON, C_HEAP, C_STACK, C_FILE, C_SHMEM, C_OTHER };
 
 const volatile __u32 tgid;
 // Frameless leaf routines (glibc mem*/str*), sorted [lo, hi) ranges: the FP chain skips their caller,
-// so the return address at [sp] is inserted after the IP.
+// so their return address (at [sp] on x86-64, in the link register on arm64) is inserted after the IP.
 const volatile __u32 nleaf;
 const volatile __u64 leaf_lo[MAX_LEAF], leaf_hi[MAX_LEAF];
 // libc text: a fault taken in kernel mode (syscall) leaves the user IP in a frameless syscall wrapper.
@@ -100,7 +100,11 @@ int BPF_PROG(pf, struct vm_area_struct *vma, unsigned long address, unsigned int
 		// Tagged with bit 63: userspace keeps it only if it is in code.
 		__u64 ra = 0;
 		struct pt_regs *regs = (struct pt_regs *)bpf_task_pt_regs(task);
-		bpf_probe_read_user(&ra, sizeof(ra), (void *)BPF_CORE_READ(regs, sp));
+#if defined(__TARGET_ARCH_arm64)
+		ra = BPF_CORE_READ(regs, regs[30]); // a leaf keeps its return address in the link register
+#else
+		bpf_probe_read_user(&ra, sizeof(ra), (void *)BPF_CORE_READ(regs, sp)); // on top of the stack
+#endif
 		if (ra && (depth < 2 || st->frames[1] != ra)) {
 			for (int i = MAX_DEPTH - 1; i > 1; i--) // shift frames[1..] up by one
 				st->frames[i] = st->frames[i - 1];

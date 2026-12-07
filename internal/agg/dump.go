@@ -19,6 +19,8 @@ type Dump struct {
 	Ticks      []DumpTick
 	GrowthSecs int
 	Dropped    int64 // see Agg.dropped
+	// Nodes: live sampled bytes by NUMA node, by stack index (the latest node report; nil without NUMA)
+	Nodes map[int32]map[int]int64
 }
 
 type DumpStack struct {
@@ -58,6 +60,12 @@ func (a *Agg) Export() *Dump {
 	d := &Dump{GrowthSecs: a.growthSecs, Dropped: a.dropped}
 	for tid, t := range a.threads {
 		d.Threads = append(d.Threads, DumpThread{TID: tid, Comm: t.comm, Role: t.role})
+	}
+	if len(a.nodes) > 0 {
+		d.Nodes = make(map[int32]map[int]int64, len(a.nodes))
+		for sid, nb := range a.nodes {
+			d.Nodes[int32(sid)] = nb
+		}
 	}
 	for k, e := range a.entries {
 		d.Entries = append(d.Entries, DumpEntry{SID: int32(k.sid), TID: int32(k.tid), Kind: k.kind, Live: e.live,
@@ -107,6 +115,12 @@ func Restore(d *Dump) *Agg {
 			area = a.cls.Full(fr, s.Sub)
 		}
 		a.stacks = append(a.stacks, stackInfo{frames: fr, subsys: s.Sub, area: area})
+	}
+	if len(d.Nodes) > 0 {
+		a.nodes = make(map[int]nodeBytes, len(d.Nodes))
+		for sid, nb := range d.Nodes {
+			a.nodes[int(sid)] = nb
+		}
 	}
 	for _, t := range d.Threads {
 		a.threads[t.TID] = &thread{comm: t.Comm, role: t.Role}

@@ -3,7 +3,6 @@ package ebpf
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log"
@@ -20,11 +19,10 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
 )
 
-//go:embed faults.bpf.o
-var faultsObject []byte
+// pageSize is what one fault maps (16 or 64 KiB on some arm64 kernels).
+var pageSize = uint64(os.Getpagesize())
 
 const (
-	pageSize  = 4096
 	maxLeaf   = 1024
 	inserted  = 1 << 63 // tag on a frame added by the leaf fix
 	idleTicks = 120     // drop counters of (stack, tid, class) idle this long, so exited threads do not fill the map
@@ -64,6 +62,9 @@ type FaultSource struct {
 }
 
 func (s *FaultSource) Open() error {
+	if len(faultsObject) == 0 {
+		return errNoObject
+	}
 	spec, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(faultsObject))
 	if err != nil {
 		return err

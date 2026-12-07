@@ -50,12 +50,13 @@ struct mhp_hdr {               /* offset */
 	                            *     tcmalloc: current_allocated heap_size pageheap_free pageheap_unmapped central_cache_free
 	                            *               transfer_cache_free thread_cache_free */
 	uint8_t pad1[384 - 368];
-	/* glibc malloc_info() on request: per-arena XML written to the aux area (at aux_off, aux_cap bytes) */
+	/* per-arena detail on request, written to the aux area (at aux_off, aux_cap bytes): glibc malloc_info() XML, or
+	 * jemalloc mallctl statistics as text ("jemalloc NARENAS PAGE" and a line per arena) */
 	uint64_t arenas_req;       /* 384 collector increments to request it */
 	uint64_t arenas_claim;     /* 392 last request a thread took on (atomic CAS) */
 	uint64_t arenas_seq;       /* 400 = arenas_req value the aux area answers (release) */
 	uint64_t arenas_ns;        /* 408 time malloc_info() took */
-	uint64_t arenas_len;       /* 416 bytes of XML in the aux area; aux_cap - 1 = truncated; 0 = not glibc */
+	uint64_t arenas_len;       /* 416 bytes in the aux area; glibc: aux_cap - 1 = truncated; 0 = none */
 	uint64_t aux_off;          /* 424 */
 	uint64_t aux_cap;          /* 432 */
 };

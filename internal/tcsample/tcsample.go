@@ -45,11 +45,12 @@ const (
 type Layout struct {
 	Size                                                     int // sizeof(SampledAllocation)
 	Next, Dead, Handle, Req, Alloc, Depth, Stack, Weight, At int
+	Span                                                     int // span_start_address: the page(s) the sampled object lives on
 }
 
 // Layout2024 is tcmalloc as vendored by MongoDB 8.0 and 8.3 (src/third_party/tcmalloc/dist): 640 bytes.
 var Layout2024 = Layout{Size: 640, Next: 8, Dead: 16, Handle: 24, Req: 24 + 16, Alloc: 24 + 40, Depth: 24 + 56,
-	Stack: 24 + 64, Weight: 24 + 576, At: 24 + 584}
+	Stack: 24 + 64, Weight: 24 + 576, At: 24 + 584, Span: 24 + 600}
 
 // recorderSize is sizeof(SampleRecorder<SampledAllocation>): all_, the graveyard_ sample, dispose_, allocator_.
 func (l Layout) recorderSize() uint64 { return uint64(8 + l.Size + 8 + 8) }
@@ -255,6 +256,7 @@ type Sample struct {
 	Allocated uint64
 	Bytes     int64 // what it stands for: weight * allocated / (requested + 1), as tcmalloc's heap profile counts it
 	At        time.Time
+	Span      uint64   // start of the span holding the object (sampled objects get their own span); 0: unknown
 	Stack     []uint64 // leaf first
 }
 
@@ -322,6 +324,9 @@ func (s *Source) newNodes() ([]uint64, error) {
 func (s *Source) decode(b []byte) (Sample, bool) {
 	l := s.T.L
 	sm := Sample{Handle: int64(le64(b, l.Handle)), Requested: le64(b, l.Req), Allocated: le64(b, l.Alloc)}
+	if l.Span > 0 && l.Span+8 <= len(b) {
+		sm.Span = le64(b, l.Span)
+	}
 	depth := le64(b, l.Depth)
 	if depth == 0 || depth > maxDepth || sm.Allocated == 0 || sm.Allocated < sm.Requested {
 		return sm, false
@@ -427,6 +432,7 @@ func slot(typ uint32, handle int64, size uint64, weight int64, stack []uint64) [
 
 func (s *Source) alloc(acc track.Acc, sm Sample) {
 	s.tr.At = sm.At // tcmalloc's own allocation time: samples found at attach keep their age
+	s.tr.Addr = sm.Span
 	s.tr.Event(slot(track.EvAlloc, sm.Handle, sm.Requested, sm.Bytes, sm.Stack), acc)
 }
 
@@ -463,6 +469,7 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 			TableDrops: uint64(s.corrupted), SampleRate: uint64(max(0, s.lastRate)), LivePtrs: s.tr.Live()}}
 		t.PeakRise, t.AreaRise = s.tr.TakePeak()
 		t.Ages = s.tr.AgesDue(t.T)
+		t.Nodes = s.tr.NodesDue(t.T)
 		select {
 		case out <- t:
 		case <-ctx.Done():

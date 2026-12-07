@@ -14,6 +14,7 @@
  --accr:11,133,102;--warmr:184,101,10;--badr:196,47,38;--liner:16,70,60;--wr:16,70,60;--glow2r:60,90,200;
  --top1:rgba(251,253,252,.95);--top2:rgba(238,243,241,.6);--pan1:rgba(252,254,253,.97);--pan2:rgba(246,250,248,.97);--shadow:rgba(20,50,45,.22);
  --cvbg:#fbfdfc;--tipbg:rgba(252,254,253,.97);--fltext:#0c1a18;--flhl:#fff8ee;--logo:invert(1) hue-rotate(180deg) saturate(1.4) brightness(.8);
+ --n0:#1d6fd8;--n1:#e07400;--n2:#18a058;--n3:#c2299a;--n4:#7a4fd0;--n5:#b0302a;--n6:#0a8fa8;--n7:#7d7a10;--mig:#d0206a;
  --s1:#0b8566;--s2:#3a5fd0;--s3:#c8366b;--s4:#6a4fd0;--s5:#0a7fa0;--s6:#5f7d0c;--s7:#c0552b;--s8:#2f7d70;--s9:#5d7471;
  --disp:"Antonio","Oswald","Arial Narrow",sans-serif;--mono:"Azeret Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 :root[data-theme="dark"]{color-scheme:dark;
@@ -24,6 +25,7 @@
  --accr:111,227,190;--warmr:255,168,71;--badr:255,94,84;--liner:138,214,199;--wr:255,255,255;--glow2r:120,158,255;
  --top1:rgba(8,14,18,.9);--top2:rgba(4,7,10,.35);--pan1:rgba(11,18,23,.92);--pan2:rgba(6,10,13,.92);--shadow:rgba(0,0,0,.9);
  --cvbg:#03060a;--tipbg:rgba(5,10,13,.96);--fltext:#e3efec;--flhl:#1a1206;--logo:none;
+ --n0:#5aa2ff;--n1:#ffa033;--n2:#5fe08f;--n3:#ff6fd8;--n4:#b394ff;--n5:#ff6a5e;--n6:#5fe3ff;--n7:#e2dc5a;--mig:#ff5fa8;
  --s1:#6fe3be;--s2:#789eff;--s3:#ff7aa2;--s4:#a884ff;--s5:#7ee8ff;--s6:#c8e66e;--s7:#ff8f6b;--s8:#4fb3a0;--s9:#8ba3a0}
 *,*::before,*::after{box-sizing:border-box}
 body{margin:0;color:var(--fg);font:12.5px/1.45 var(--mono);letter-spacing:.005em;-webkit-font-smoothing:antialiased;
@@ -94,6 +96,7 @@ section{display:grid;gap:9px;min-width:0}
 .ph .hint{margin-left:auto;min-width:0;font-size:9.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pb{padding:8px 10px 10px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .cols{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}@media(min-width:1100px){.cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.cols>.wide{grid-column:1/-1}
 .note{color:var(--mut);font-size:11px;margin:0}.note b{color:var(--ink2)}
 .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--ink2);font-size:11px}
 .bar .lbl{font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--mut)}
@@ -106,11 +109,18 @@ section{display:grid;gap:9px;min-width:0}
 .c>span:last-child{font-size:10.5px;color:var(--ink2);overflow-wrap:anywhere}
 #acc th{white-space:normal}
 td.sub{padding-left:26px;color:var(--ink2)}td.sub::before{content:"└ ";color:var(--mut)}
+tr.grp td{background:rgba(var(--liner),.06)}
 .armap{display:flex;gap:1px;height:34px;align-items:stretch;margin-top:6px}
 .armap i{flex:1 1 0;min-width:1px;background:linear-gradient(to top,var(--acc) 0 var(--u),rgba(var(--warmr),.78) var(--u) 100%);opacity:.85;cursor:default}
 .armap i:hover{opacity:1;outline:1px solid var(--fg)}
 .armap i{cursor:pointer}.armap i.pick{opacity:1;outline:2px solid var(--warm);outline-offset:1px;z-index:1}
 #art tr[data-n]{cursor:pointer}#art tr.pick td{background:rgba(var(--warmr),.16)}
+#ov table{width:auto;max-width:100%}
+#ov .tw+.tw{margin-top:10px}
+#ov th+th,#ov td+td,.rng th+th,.rng td+td{border-left:1px solid rgba(var(--liner),.12)}
+th.n{text-align:right}
+.nbar{display:inline-flex;width:110px;height:9px;vertical-align:middle;background:rgba(var(--liner),.08);border-radius:1px;overflow:hidden}
+.nbar i{display:block;height:100%;opacity:.85}
 .lgd{display:inline-flex;align-items:center;gap:4px;margin-left:8px}.lgd i{width:9px;height:9px;display:inline-block}
 .meter{height:3px;border-radius:2px;background:rgba(var(--liner),.12);overflow:hidden;margin:2px 0}
 .meter i{display:block;height:100%;background:var(--acc);box-shadow:0 0 10px rgba(var(--accr),.7)}
@@ -184,12 +194,12 @@ footer b{color:var(--ink2);font-weight:400}footer a{color:inherit;text-decoratio
 <section id="ov">
  <div class="panel"><div class="ph"><span class="ix">01</span><h2>Readouts</h2><span class="hint">process · tracers</span></div>
   <div class="pb"><div class="g" id="gauges"></div></div></div>
- <div class="panel"><div class="ph"><span class="ix">02</span><h2>Memory timeline</h2><span class="hint">drag: select a range (legend: its averages) · click: one tick's values</span></div>
+ <div class="panel"><div class="ph"><span class="ix">02</span><h2>Memory timeline</h2><span class="hint">drag: select a range (legend: its averages) · click: one tick's values · ctrl-drag: zoom in, double-click: zoom out</span></div>
   <div class="pb">
    <div class="bar"><span class="lbl">stack by</span>
-    <select id="dim"><option value="regions">region class</option><option value="by_subsys">sub-system</option><option value="by_area">sub-system · area</option><option value="by_thread">thread role</option></select>
+    <select id="dim"><option value="regions">region class</option><option value="by_subsys">sub-system</option><option value="by_area">sub-system · area</option><option value="by_thread">thread role</option><option value="by_node" id="dimnode" hidden>NUMA node (numa_maps)</option></select>
     <select id="win" title="time shown (history is kept for -retention)"><option value="120">last 2 min</option><option value="300">last 5 min</option><option value="600">last 10 min</option><option value="900">last 15 min</option><option value="3600">last hour</option><option value="86400">all kept</option></select>
-    <button id="pause" title="stop scrolling the chart (data keeps being collected)">freeze chart</button>
+    <button id="pause" title="stop scrolling the chart (data keeps being collected)">freeze chart</button><span class="chip hidden" id="zch"></span>
    </div>
    <div id="cvw"><canvas id="cv"></canvas></div><div class="lg" id="lg"></div>
   </div></div>
@@ -199,16 +209,19 @@ footer b{color:var(--ink2);font-weight:400}footer a{color:inherit;text-decoratio
   <div class="tw"><table id="lka"></table></div><div class="tw"><table id="lks"></table></div><div class="tw"><table id="lkp"></table></div></div>
  <div class="cols">
   <div class="panel"><div class="ph"><span class="ix">03</span><h2>Top growers</h2><span class="hint" id="gw"></span></div><div class="tw"><table id="grow"></table></div></div>
-  <div class="panel"><div class="ph"><span class="ix">04</span><h2>Top live stacks</h2><span class="hint">held now</span></div><div class="tw"><table id="top"></table></div></div>
+  <div class="panel" id="topw"><div class="ph"><span class="ix">04</span><h2>Top live stacks</h2><span class="hint" id="toph">held now</span></div><div class="tw"><table id="top"></table></div></div>
   <div id="accw" class="panel hidden"><div class="ph"><span class="ix">05</span><h2>Accounting</h2><span class="hint">who claims what</span></div>
    <div class="pb"><p class="note" id="accn">Performance Schema is shown for reference only. It misses uninstrumented memory (glibc overhead and fragmentation, many libraries, some engine paths), and its sub-system names differ from mhp's.</p></div><div class="tw"><table id="acc"></table></div></div>
   <div id="fltw" class="panel hidden"><div class="ph"><span class="ix">06</span><h2>Page-faulting stacks</h2><span class="hint" id="fw"></span></div>
    <div class="pb"><p class="note">Pages first touched = RSS growth; frees are not visible here.</p></div><div class="tw"><table id="flt"></table></div></div>
  </div>
- <div id="arw" class="panel hidden"><div class="ph"><span class="ix">07</span><h2>glibc arenas</h2><span class="hint" id="arh">malloc_info inside the target</span></div>
+ <div id="numw" class="panel hidden"><div class="ph"><span class="ix">N</span><h2>NUMA</h2><span class="hint" id="numh">memory per node</span></div>
+  <div class="pb"><p class="note" id="numn"></p></div>
+  <div class="tw"><table id="numt"></table></div><div class="tw"><table id="numr"></table></div></div>
+ <div id="arw" class="panel hidden"><div class="ph"><span class="ix">07</span><h2 id="arttl">glibc arenas</h2><span class="hint" id="arh">malloc_info inside the target</span></div>
   <div class="pb">
-   <div class="bar"><button id="arr" title="ask the target for a new malloc_info now (it answers on its next sampled allocation)">refresh now</button><label><input type="checkbox" id="arall"> all arenas</label>
-    <span class="lgd"><i style="background:var(--acc)"></i>in use</span><span class="lgd"><i style="background:rgba(var(--warmr),.78)"></i>free, kept by glibc</span></div>
+   <div class="bar"><button id="arr" title="ask the target for a new malloc_info now (it answers on its next sampled allocation)">refresh now</button><label><input type="checkbox" id="arall"> <span id="arallt">all arenas</span></label>
+    <span id="arlg"></span></div>
    <div class="armap" id="armap"></div>
    <p class="note" id="arsum" style="margin-top:6px"></p>
    <p class="note" id="arnote" style="margin-top:4px"></p>
@@ -241,6 +254,7 @@ footer b{color:var(--ink2);font-weight:400}footer a{color:inherit;text-decoratio
     <select id="xv"><option value="flame">flame (top-down)</option><option value="callers">callers (bottom-up)</option><option value="tree">call tree</option></select>
     <select id="xrole"><option value="">all roles</option></select>
     <select id="xsub"><option value="">all sub-systems</option></select>
+    <select id="xnode" class="hidden" title="live bytes on one NUMA node: each stack's live memory times its share on the node in the latest node report (every 10 s)"><option value="">all NUMA nodes</option></select>
     <span class="clr"><input id="xtid" placeholder="tid" size="7"><button data-clr="xtid" title="clear tid">×</button></span>
     <span class="clr"><input id="xq" placeholder="search / highlight" size="16"><button data-clr="xq" title="clear search">×</button></span>
     <label title="hide malloc/new/my_malloc/ut::*alloc frames"><input type="checkbox" id="xw" checked> hide alloc wrappers</label>
@@ -268,13 +282,14 @@ footer b{color:var(--ink2);font-weight:400}footer a{color:inherit;text-decoratio
 <script>
 const $=id=>document.getElementById(id);
 const css=k=>getComputedStyle(document.documentElement).getPropertyValue(k).trim();
-let pal=[];function readPal(){const c=getComputedStyle(document.documentElement);pal=[1,2,3,4,5,6,7,8,9].map(i=>c.getPropertyValue('--s'+i).trim())}readPal(); // console palette; amber is kept for the traced peak and highlights
+let pal=[],npal=[];function readPal(){const c=getComputedStyle(document.documentElement);pal=[1,2,3,4,5,6,7,8,9].map(i=>c.getPropertyValue('--s'+i).trim());npal=[0,1,2,3,4,5,6,7].map(i=>c.getPropertyValue('--n'+i).trim())}readPal(); // console palette; amber is kept for the traced peak and highlights
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const B=n=>{n=+n||0;const s=n<0?'-':'';n=Math.abs(n);const u=['B','KiB','MiB','GiB','TiB'];let i=0;while(n>=1024&&i<4){n/=1024;i++}return s+n.toFixed(i?1:0)+' '+u[i]};
 const D=n=>`<span class="${n>0?'pos':n<0?'neg':''}">${n>0?'+':''}${B(n)}</span>`;
 const store={get:(k,d)=>{try{return localStorage.getItem(k)??d}catch(_){return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(_){}}};
 let hist=[],paused=false,tab=store.get('tab','ov'),dim=store.get('dim','by_subsys'),info={};
-let win=+store.get('win','300'),sel=null,drag=null,chart=null; // sel/drag: {from,to} unix ms; chart: last drawn geometry
+let win=+store.get('win','300'),sel=null,drag=null,chart=null,zoom=null; // zoom: {from,to} shown instead of the window (ctrl-drag)
+ // sel/drag: {from,to} unix ms; chart: last drawn geometry
 // the frozen chart and the selected range survive a reload (restored once the history is loaded)
 let frozenAt=+store.get('frozen','')||0;paused=frozenAt>0;
 const T=t=>new Date(t).toLocaleTimeString();
@@ -291,7 +306,10 @@ $('pause').onclick=()=>{paused=!paused;frozenAt=paused?(hist.length?hist[hist.le
 // widen the window so a restored selection is visible
 function fitWin(){if(!sel||!hist.length)return;const end=paused?frozenAt:hist[hist.length-1].t,need=(end-sel.from)/1000+10;if(need<=win)return;
  const o=[...$('win').options].find(o=>!o.disabled&&+o.value>=need);win=o?+o.value:86400;$('win').value=win}
-$('win').value=win;$('win').onchange=e=>{win=+e.target.value;store.set('win',win);draw()};
+$('win').value=win;$('win').onchange=e=>{win=+e.target.value;store.set('win',win);zoom=null;draw()};
+function setZoom(z){zoom=z&&z.to>z.from?z:null;draw()}
+function zoomChip(){const c=$('zch');c.classList.toggle('hidden',!zoom);if(!zoom)return;const k=zoom.from+'-'+zoom.to;if(c.dataset.k===k)return;c.dataset.k=k;
+ c.innerHTML=`zoom ${T(zoom.from)} → ${T(zoom.to)}<button title="back to the time window (or double-click the chart)">×</button>`;c.querySelector('button').onclick=()=>setZoom(null)}
 function gauges(v){
  const p=v.proc||{},lim=p.cgroup_limit;
  const pct=lim?100*p.rss/lim:0;
@@ -322,11 +340,19 @@ function pills(){
  const sub=[info.cmd,info.server||info.server_version||'',info.pid?'pid '+info.pid:'',info.since?'since '+info.since.slice(11):''].filter(Boolean).join(' · ');
  if(sub)$('sub').textContent=sub}
 function stackRows(el,list,key){
- const F=key==='f',L=(list||[]).filter(r=>key!=='t'?r.growth>0:r.live>0);
- el.innerHTML=`<tr><th>stack (leaf first)</th><th>sub-system</th><th>${F?'faulted total':'live'}</th><th>${F?'faulted Δ':'Δ'}</th></tr>`+(L.length?'':'<tr><td colspan=4 class="note">nothing yet</td></tr>')+L.map((r,i)=>{
-  const st=r.stack.slice().reverse().filter(f=>!WR.test(f)).slice(0,6);
-  return `<tr class="click" data-f="${esc(st[0]||'')}"><td class="f">${esc(st.join(' ← '))}</td><td>${esc(r.area||r.subsystem)}</td><td class="n">${B(r.live)}</td><td class="n">${F?B(r.growth):D(r.growth)}</td></tr>`}).join('');
- el.querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{$('xq').value=tr.dataset.f;$('xv').value='callers';$('xm').value=F?'faults_window':(info.heap?'live':'faults_window');focus=[];showTab('ex')});
+ const F=key==='f',L=(list||[]).filter(r=>key!=='t'?r.growth>0:r.live>0),N=key==='t'&&L.some(r=>r.nodes);
+ // nodes: the machine's nodes, then "not resident" (-1) when any row has it
+ const ids=N?[...new Set([...((hist.length&&hist[hist.length-1].numa||{}).nodes||[]).map(x=>x.id),...L.flatMap(r=>Object.keys(r.nodes||{}).map(Number))])].sort((a,b)=>(a<0)-(b<0)||a-b):[];
+ if(key==='t'){$('topw').classList.toggle('wide',N);$('toph').textContent=N?'held now · by NUMA node: click a node\'s bytes to explore that node\'s memory':'held now'}
+ const cols=4+(N?ids.length+1:0);
+ el.innerHTML=`<tr><th>stack (leaf first)</th><th>sub-system</th><th>${F?'faulted total':'live'}</th><th>${F?'faulted Δ':'Δ'}</th>`+
+  (N?ids.map(k=>`<th title="${k<0?'sampled live memory on pages not resident (never touched, or swapped out)':'live bytes on node '+k+' (latest node report, scaled to the live bytes now)'}">${k<0?'not resident':'node '+k}</th>`).join('')+'<th title="live bytes by NUMA node">by node</th>':'')+'</tr>'+
+  (L.length?'':`<tr><td colspan=${cols} class="note">nothing yet</td></tr>`)+L.map((r,i)=>{
+  const st=r.stack.slice().reverse().filter(f=>!WR.test(f)).slice(0,6),nb=r.nodes||{};
+  return `<tr class="click" data-f="${esc(st[0]||'')}"><td class="f">${esc(st.join(' ← '))}</td><td>${esc(r.area||r.subsystem)}</td><td class="n">${B(r.live)}</td><td class="n">${F?B(r.growth):D(r.growth)}</td>`+
+   (N?ids.map(k=>`<td class="n" data-n="${k}" title="explore the live memory ${k<0?'not resident':'on node '+k}">${r.nodes?B(nb[k]||0):'–'}</td>`).join('')+`<td>${nodeBar(r.nodes)}</td>`:'')+'</tr>'}).join('');
+ el.querySelectorAll('tr.click').forEach(tr=>tr.onclick=e=>{const c=e.target.closest('td[data-n]');$('xq').value=tr.dataset.f;$('xv').value='callers';$('xm').value=F?'faults_window':(info.heap?'live':'faults_window');
+  if(N){const v=hist[hist.length-1];if(v&&v.numa)nodeSelect(v.numa);$('xnode').value=c?c.dataset.n:''}focus=[];showTab('ex')});
 }
 // leak report (agg/leak.go): stacks and areas whose live memory grew steadily over the history kept since attach
 const lkSpark=(s,w=90,h=22)=>{if(!s||s.length<2)return '';const lo=Math.min(...s),hi=Math.max(...s),r=hi-lo||1;
@@ -413,6 +439,10 @@ function arenaPanel(){
  const w=$('arw'),pick=sel&&arSel&&arSel.to===sel.to,arenas=pick?arSel.a:arLatest;
  w.classList.toggle('hidden',!arLatest&&!pick);if(!arLatest&&!pick)return;
  if(!arenas){$('arh').textContent='no reading at or before the selected time';['armap','arsum','arnote','art'].forEach(id=>$(id).innerHTML='');return}
+ const kind=arenas.allocator||'glibc';$('arttl').textContent=kind==='tcmalloc'?'tcmalloc caches':kind+' arenas';$('arallt').textContent=kind==='tcmalloc'?'all CPUs':'all arenas';$('arallt').parentElement.classList.toggle('hidden',kind==='tcmalloc'&&((arenas.tc||{}).cpus||[]).length<=32);
+ if(kind==='tcmalloc')return tcPanel(arenas,pick);
+ if(kind==='jemalloc')return jePanel(arenas,pick);
+ $('arlg').innerHTML=arLegend([['var(--acc)','in use'],['rgba(var(--warmr),.78)','free, kept by glibc']]);
  const A=arenas.arenas||[],tot=A.reduce((s,a)=>s+a.size,0)||1,pct=(a,b)=>b?(100*a/b).toFixed(1)+' %':'',
   large=A.reduce((s,a)=>s+a.free_large,0),top=A.reduce((s,a)=>s+(a.top||0),0),binned=arenas.free-top,name=a=>a.n?'#'+a.n:'#0 main';
  $('armap').innerHTML=A.map(a=>`<i data-n="${a.n}" class="${a.n===arPick?'pick':''}" style="flex-grow:${a.size/tot};--u:${a.size?(100*(a.size-a.free)/a.size).toFixed(1):0}%" title="arena ${name(a)}: ${B(a.size)}, in use ${B(a.size-a.free)}, free ${B(a.free)} (${pct(a.free,a.size)}): click to find it in the table"></i>`).join('');
@@ -447,6 +477,60 @@ function arenaPanel(){
   (shown.length<rows.length?`<tr><td colspan=12 class="note">${rows.length-shown.length} more arenas (tick "all arenas")</td></tr>`:'');
  $('art').querySelectorAll('th.s').forEach(th=>th.onclick=()=>{const k=th.dataset.k;arDir=arSort===k?-arDir:-1;arSort=k;store.set('arSort',k);store.set('arDir',String(arDir));arenaPanel()});
 }
+const arLegend=l=>l.map(([c,t])=>`<span class="lgd"><i style="background:${c}"></i>${t}</span>`).join('');
+// "taken …" header of the arenas panel: the reading's time and cost, and which reading this is
+function arHead(a,pick,how){return `${how} ${T(a.t)} · ${a.cost_ns<1e6?Math.round(a.cost_ns/1e3)+' µs':(a.cost_ns/1e6).toFixed(1)+' ms'}${pick?` · the reading at or before the end of the selected range (${T(sel.to)})`:sel?' · loading the reading for the selected range…':' · latest reading (select a time on the chart to see an earlier one)'}`}
+// CPU → NUMA node, from the newest view that has the nodes' CPU lists (null without NUMA, or with one node)
+function cpuNodes(){for(let i=hist.length-1;i>=0;i--){const ns=hist[i].numa&&hist[i].numa.nodes;if(!ns||!ns.length)continue;if(ns.length<2)return null;const m={};
+ for(const n of ns)for(const r of String(n.cpus||'').split(',')){const [a,b]=r.split('-').map(Number);if(isNaN(a))continue;for(let c=a;c<=(isNaN(b)?a:b);c++)m[c]=n.id}return m}return null}
+// Google tcmalloc (MongoDB 8.0+, serverStatus({tcmalloc: 2})): no arenas; where it keeps freed memory, and its cache per CPU
+function tcPanel(a,pick){
+ const c=a.tc||{},pct=(x,y)=>y?(100*x/y).toFixed(1)+' %':'',known=c.cpu_free+c.thread_free+c.transfer_free+c.central_free+c.pageheap_free+c.metadata,
+  other=Math.max(0,c.held-known),parts=[['per-CPU caches',c.cpu_free,'var(--n0)'],['thread caches',c.thread_free,'var(--n4)'],['transfer caches',c.transfer_free,'var(--n6)'],['central free lists',c.central_free,'var(--n2)'],
+  ['page heap, free',c.pageheap_free,'rgba(var(--warmr),.85)'],['metadata',c.metadata,'var(--n7)'],['other (size-class rounding, fragmentation)',other,'rgba(var(--liner),.35)']].filter(p=>p[1]>0),tot=parts.reduce((s,p)=>s+p[1],0)||1;
+ $('arh').textContent=arHead(a,pick,'serverStatus({tcmalloc: 2}) read');
+ $('arlg').innerHTML=arLegend(parts.map(p=>[p[2],p[0]]));
+ $('armap').innerHTML=parts.map(p=>`<i style="flex-grow:${p[1]/tot};background:${p[2]};cursor:default" title="${p[0]}: ${B(p[1])} (${pct(p[1],c.held)} of what tcmalloc holds)"></i>`).join('');
+ $('arsum').innerHTML=`tcmalloc holds <b>${B(c.held)}</b> beyond the <b>${B(c.in_use)}</b> the server uses (${B(c.physical)} in all): `+parts.map(p=>`${p[0]} ${B(p[1])}`).join(', ')+
+  ` · page heap returned to the OS (not in RSS): ${B(c.unmapped)} · background release ${c.release_rate?B(c.release_rate)+'/s':'off'} · `+(c.per_cpu?`per-CPU caches <b>on</b>, up to ${B(c.max_per_cpu)} each`:`per-CPU caches <b style="color:var(--bad)">off</b>: ${(c.thread_caches||0).toLocaleString()} thread caches instead`);
+ const W=(c.warnings||[]).map(w=>`<li>${esc(w)}</li>`).join('');
+ $('arnote').innerHTML=(c.per_cpu?'':`<b style="color:var(--bad)">tcmalloc runs without its per-CPU caches.</b> MongoDB 8.0+ is built for them: without them every thread keeps its own cache, allocations contend on the shared lists, and MongoDB warns of critical performance implications. The usual cause is glibc registering rseq (glibc 2.35+) before tcmalloc can; start mongod with <code>GLIBC_TUNABLES=glibc.pthread.rseq=0</code>. `)+
+  (W?`mongod's startup warnings about its allocator:<ul style="margin:4px 0 6px 18px;padding:0">${W}</ul>`:'')+
+  'Freed objects go first to the cache of the CPU the thread runs on, then to the transfer caches and central free lists shared by all, and whole free spans to the page heap, which returns them to the OS (background release, or under a memory limit). '+
+  'An overflow is a free that found its CPU\'s cache full, an underflow an allocation that found it empty: both go to the shared caches, which costs a lock. A reclaim empties an idle CPU\'s cache.';
+ const cpus=(c.cpus||[]).slice(),nm=cpuNodes(),nodeOf=x=>nm&&nm[x.cpu]!=null?nm[x.cpu]:null,R=x=>x?(x<10?x.toFixed(1):Math.round(x).toLocaleString())+'/s':'–';
+ if(!cpus.length){$('art').innerHTML=c.per_cpu?'':`<tr><td class="note">no per-CPU caches: ${(c.thread_caches||0).toLocaleString()} thread caches hold ${B(c.thread_free)}</td></tr>`;return}
+ const hn=!!nm,row=(x,lab,cls)=>`<tr${cls?` class="${cls}"`:''}><td>${lab}</td>${hn?`<td>${x.node==null?'':`<i style="display:inline-block;width:9px;height:9px;background:${nodeColor(x.node)}"></i> ${x.node}`}</td>`:''}<td class="n"><b>${B(x.used)}</b></td><td class="n">${B(x.allocated)}</td><td class="n">${B(x.capacity)}</td>`+
+  `<td class="n">${pct(x.used,c.max_per_cpu*(x.n||1))}<div class="meter"><i style="width:${c.max_per_cpu?Math.min(100,100*x.used/(c.max_per_cpu*(x.n||1))).toFixed(1):0}%"></i></div></td><td class="n">${R(x.overflow)}</td><td class="n">${R(x.underflow)}</td><td class="n">${R(x.reclaim)}</td></tr>`;
+ cpus.forEach(x=>x.node=nodeOf(x));cpus.sort((p,q)=>(p.node??0)-(q.node??0)||p.cpu-q.cpu);
+ const all=$('arall').checked||cpus.length<=32,groups=[];for(const x of cpus){let g=groups[groups.length-1];if(!g||g.node!==x.node)groups.push(g={node:x.node,cpus:[]});g.cpus.push(x)}
+ const sumG=g=>{const s={node:g.node,n:g.cpus.length,used:0,allocated:0,capacity:0,overflow:0,underflow:0,reclaim:0};for(const x of g.cpus)for(const k of ['used','allocated','capacity','overflow','underflow','reclaim'])s[k]+=x[k]||0;return s};
+ $('art').innerHTML=`<tr><th>CPU</th>${hn?'<th>node</th>':''}<th class="n" title="free objects cached on the CPU, ready for its next allocations (counted in tcmalloc's cpu_free)">cached</th><th class="n" title="capacity given to the cache's size classes">allocated</th><th class="n">capacity</th><th class="n" title="cached / maxPerCPUCacheSizeBytes">fill</th>`+
+  `<th class="n" title="frees that found the cache full, per second since the previous reading">overflows</th><th class="n" title="allocations that found it empty">underflows</th><th class="n" title="times the idle cache was emptied">reclaims</th></tr>`+
+  groups.map(g=>(hn&&groups.length>1?row(sumG(g),`<b>node ${g.node} · ${g.cpus.length} CPUs</b>`,'grp'):'')+(all?g.cpus:g.cpus.slice().sort((p,q)=>q.used-p.used).slice(0,4)).map(x=>row(x,'cpu '+x.cpu)).join('')).join('')+
+  (all?'':`<tr><td colspan=9 class="note">the 4 CPUs with the most cached per node (tick "all CPUs")</td></tr>`);
+}
+// jemalloc (mallctl per arena, taken by libmhp): what each arena holds and keeps
+function jePanel(a,pick){
+ const A=(a.arenas||[]).map(x=>Object.assign({alloc:(x.small||0)+(x.large||0)},x)),pct=(x,y)=>y?(100*x/y).toFixed(1)+' %':'',sm=f=>A.reduce((s,x)=>s+(f(x)||0),0),
+  slack=x=>Math.max(0,(x.active||0)-x.alloc),kept=x=>slack(x)+(x.dirty||0)+(x.muzzy||0),held=x=>x.alloc+kept(x),tot=sm(held)||1,name=x=>'#'+x.n;
+ $('arh').textContent=arHead(a,pick,'mallctl read');
+ $('arlg').innerHTML=arLegend([['var(--acc)','allocated'],['rgba(var(--warmr),.78)','free, kept by jemalloc (in active pages, dirty, muzzy)']]);
+ $('armap').innerHTML=A.map(x=>`<i data-n="${x.n}" class="${x.n===arPick?'pick':''}" style="flex-grow:${held(x)/tot};--u:${held(x)?(100*x.alloc/held(x)).toFixed(1):0}%" title="arena ${name(x)}: ${x.threads||0} threads, allocated ${B(x.alloc)}, free in active pages ${B(slack(x))}, dirty ${B(x.dirty)}, muzzy ${B(x.muzzy)}: click to find it in the table"></i>`).join('');
+ const dirty=sm(x=>x.dirty),muzzy=sm(x=>x.muzzy),sl=sm(slack),dd=A.length?A[0].dirty_decay_ms:0,md=A.length?A[0].muzzy_decay_ms:0,dms=v=>(v=v||0)<0?'never':v>=1000?v/1000+' s':v+' ms';
+ $('arsum').innerHTML=`<b>${A.length}</b> arenas in use (of ${a.narenas||A.length}) · allocated <b>${B(sm(x=>x.alloc))}</b> (small ${B(sm(x=>x.small))}, large ${B(sm(x=>x.large))}) · free, kept: <b>${B(sl+dirty+muzzy)}</b>: ${B(sl)} in active pages, ${B(dirty)} dirty, ${B(muzzy)} muzzy · resident ${B(sm(x=>x.resident))} · retained (not in RSS) ${B(sm(x=>x.retained))} · metadata ${B(sm(x=>x.base))} · decay: dirty ${dms(dd)}, muzzy ${md?dms(md):'off (purged pages go straight back to the OS)'}`;
+ $('arnote').innerHTML=`jemalloc gives each thread an arena (by default 4 per CPU). Freed pages turn <i>dirty</i>: still in RSS, kept for reuse, and returned to the OS after <code>dirty_decay_ms</code>; then <i>muzzy</i> (released with <code>MADV_FREE</code>: the kernel takes them under memory pressure) until <code>muzzy_decay_ms</code>. Decay runs when the arena is used again, or in jemalloc's background threads (<code>background_thread:true</code>), so an arena that went quiet can keep its dirty pages. `+
+  `Free space inside active pages is fragmentation: small objects freed from slabs that still hold others, and large allocations rounded up to their size class. `+(dirty>64*2**20&&dirty>.2*tot?`<b>${B(dirty)}</b> is dirty now: shorter decay (<code>MALLOC_CONF=dirty_decay_ms:1000</code>) or background threads return it sooner. `:'')+'Settings: <code>MALLOC_CONF</code> (<code>narenas</code>, <code>dirty_decay_ms</code>, <code>muzzy_decay_ms</code>, <code>background_thread</code>).';
+ const cols=[['n','arena',x=>x.n],['threads','threads',x=>x.threads||0],['alloc','allocated',x=>x.alloc],['small','small',x=>x.small||0],['large','large',x=>x.large||0],['active','active pages',x=>x.active||0],['slack','free in active',slack],
+  ['dirty','dirty',x=>x.dirty||0],['muzzy','muzzy',x=>x.muzzy||0],['kept','free, kept',kept],['resident','resident',x=>x.resident||0],['mapped','mapped',x=>x.mapped||0],['retained','retained',x=>x.retained||0],['base','metadata',x=>x.base||0]],
+  ck=cols.find(c=>c[0]===arSort),key=ck?ck[2]:kept,rows=A.slice().sort((p,q)=>(key(p)-key(q))*(ck?arDir:-1)||kept(q)-kept(p)||p.n-q.n);
+ let shown=$('arall').checked?rows:rows.slice(0,12);const pa=arPick==null?null:rows.find(x=>x.n===arPick);if(pa&&!shown.includes(pa))shown=shown.concat([pa]);
+ $('art').innerHTML='<tr>'+cols.map(c=>`<th class="s${c[0]==='n'?'':' n'}" data-k="${c[0]}" title="sort by ${c[1]}">${c[1]}${(ck?arSort:'kept')===c[0]?(arDir<0||!ck?' ▼':' ▲'):''}</th>`).join('')+'</tr>'+
+  shown.map(x=>`<tr data-n="${x.n}" class="${x.n===arPick?'pick':''}"><td>${name(x)}</td><td class="n">${x.threads||0}</td><td class="n">${B(x.alloc)}</td><td class="n">${B(x.small)}</td><td class="n">${B(x.large)}</td><td class="n">${B(x.active)}</td><td class="n">${B(slack(x))}</td>`+
+  `<td class="n">${B(x.dirty)}</td><td class="n">${B(x.muzzy)}</td><td class="n"><b>${B(kept(x))}</b><div class="meter"><i class="${kept(x)>.5*held(x)?'bad':kept(x)>.25*held(x)?'warn':''}" style="width:${held(x)?(100*kept(x)/held(x)).toFixed(1):0}%"></i></div></td><td class="n">${B(x.resident)}</td><td class="n">${B(x.mapped)}</td><td class="n">${B(x.retained)}</td><td class="n">${B(x.base)}</td></tr>`).join('')+
+  (shown.length<rows.length?`<tr><td colspan=14 class="note">${rows.length-shown.length} more arenas (tick "all arenas")</td></tr>`:'');
+ $('art').querySelectorAll('th.s').forEach(th=>th.onclick=()=>{const k=th.dataset.k;arDir=arSort===k?-arDir:-1;arSort=k;store.set('arSort',k);store.set('arDir',String(arDir));arenaPanel()});
+}
 // click an arena's bar: highlight its row (and the bar), scrolled into view; click again to clear
 function pickArena(n,scroll){arPick=arPick===n?null:n;arenaPanel();if(scroll&&arPick!=null){const r=$('art').querySelector('tr.pick');if(r)r.scrollIntoView({block:'nearest',behavior:'smooth'})}}
 $('armap').onclick=e=>{const n=e.target.dataset&&e.target.dataset.n;if(n!=null)pickArena(+n,true)};
@@ -466,57 +550,65 @@ setInterval(()=>{if(!window.mhpOffline)loadPeaks()},10000);
 function draw(){
  const cv=$('cv');if(tab!=='ov')return;const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
  const x=cv.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,W,H);chart=null;
- const end=paused&&frozenAt?frozenAt:hist.length?hist[hist.length-1].t:0;
- const pts=hist.filter(v=>v.t>=end-win*1000&&v.t<=end&&v[dim]&&Object.keys(v[dim]).length);if(pts.length<2){$('lg').textContent=dim==='regions'?(info.smaps==='off'?'the region view is off (mhp was started with -smaps 0)':'waiting for data…'):'no data for this dimension yet (needs the allocation tracer)';return}
+ const end=paused&&frozenAt?frozenAt:hist.length?hist[hist.length-1].t:0,zf=zoom?zoom.from:end-win*1000,zt=zoom?zoom.to:end;
+ const pts=hist.filter(v=>v.t>=zf&&v.t<=zt&&v[dim]&&Object.keys(v[dim]).length);zoomChip();if(pts.length<2){$('lg').textContent=rssDim()?(info.smaps==='off'?'the region and NUMA node views are off (mhp was started with -smaps 0)':'waiting for data…'):'no data for this dimension yet (needs the allocation tracer)';return}
  const last=pts[pts.length-1][dim];
- let keys=Object.keys(last).sort((a,b)=>last[b]-last[a]);const top=keys.slice(0,8),rest=keys.slice(8);
- const series=top.concat(rest.length?['other']:[]),hid=hidden(),on=k=>!hid.has(k);
+ // NUMA nodes keep their order (and the panel's colours: node N = palette N); other dimensions go largest first
+ let keys=Object.keys(last).sort(dim==='by_node'?(a,b)=>parseInt(a.slice(5))-parseInt(b.slice(5)):(a,b)=>last[b]-last[a]);const top=keys.slice(0,8),rest=keys.slice(8);
+ const series=top.concat(rest.length?['other']:[]),hid=hidden(),on=k=>!hid.has(k),
+  colOf=(k,i)=>dim==='by_node'&&k.startsWith('node ')?nodeColor(k.slice(5)):pal[i%pal.length];
  const val=(v,k)=>k==='other'?rest.reduce((s,r)=>s+(v[dim][r]||0),0):(v[dim][k]||0);
  let mx=0;const stacks=pts.map(v=>{let c=0;return series.map(k=>on(k)?c+=Math.max(0,val(v,k)):c)});stacks.forEach(s=>mx=Math.max(mx,s[s.length-1]));
- const rss=dim!=='regions'&&on('#rss')?pts.map(v=>(v.proc||{}).rss||0):null;if(rss)rss.forEach(r=>mx=Math.max(mx,r));
- const hasPeak=dim!=='regions'&&pts.some(v=>v.traced_peak),peak=hasPeak&&on('#peak')?pts.map(v=>v.traced_peak||v.traced||0):null;if(peak)peak.forEach(p=>mx=Math.max(mx,p));
+ const rss=!rssDim()&&on('#rss')?pts.map(v=>(v.proc||{}).rss||0):null;if(rss)rss.forEach(r=>mx=Math.max(mx,r));
+ const hasPeak=!rssDim()&&pts.some(v=>v.traced_peak),peak=hasPeak&&on('#peak')?pts.map(v=>v.traced_peak||v.traced||0):null;if(peak)peak.forEach(p=>mx=Math.max(mx,p));
  const hasSwap=pts.some(v=>(v.proc||{}).swap>0),swap=hasSwap&&on('#swap')?pts.map(v=>(v.proc||{}).swap||0):null;if(swap)swap.forEach(p=>mx=Math.max(mx,p));
  // the allocator's free memory (still in RSS): after a release it shows where RSS went; only ticks that carry it
- const hasAf=dim!=='regions'&&pts.some(v=>v.heap),afree=hasAf&&on('#afree')?pts.map(v=>v.heap?v.heap.free:null):null;if(afree)afree.forEach(p=>mx=Math.max(mx,p||0));mx=mx*1.1||1;
+ const hasAf=!rssDim()&&pts.some(v=>v.heap),afree=hasAf&&on('#afree')?pts.map(v=>v.heap?v.heap.free:null):null;if(afree)afree.forEach(p=>mx=Math.max(mx,p||0));mx=mx*1.1||1;
  // traced series are left out while tracing was paused (only frees arrive then); /proc-based ones continue
- const gap=i=>dim!=='regions'&&pts[i].paused,segs=[];for(let i=0,a=-1;i<=pts.length;i++){if(i<pts.length&&!gap(i)){if(a<0)a=i}else if(a>=0){segs.push([a,i-1]);a=-1}}
+ const gap=i=>!rssDim()&&pts[i].paused,segs=[];for(let i=0,a=-1;i<=pts.length;i++){if(i<pts.length&&!gap(i)){if(a<0)a=i}else if(a>=0){segs.push([a,i-1]);a=-1}}
  const hasPause=pts.some(v=>v.paused);
- const L=70,Bt=18,w=W-L-6,h=H-Bt-6,T0=pts[0].t,T1=pts[pts.length-1].t,X=t=>L+w*(t-T0)/Math.max(1,T1-T0),Y=n=>6+h*(1-n/mx);
+ // by_node: NUMA balancing's migration rate of the process, on its own axis at the right
+ const hasMig=dim==='by_node'&&pts.some(v=>v.numa&&v.numa.proc_migrated!=null),mig=hasMig&&on('#mig')?pts.map(v=>v.numa?v.numa.proc_migrated||0:null):null;
+ let mm=0;if(mig)mig.forEach(r=>mm=Math.max(mm,r||0));mm=mm*1.1||1;
+ const L=70,Rm=mig?64:6,Bt=18,w=W-L-Rm,h=H-Bt-6,T0=pts[0].t,T1=pts[pts.length-1].t,X=t=>L+w*(t-T0)/Math.max(1,T1-T0),Y=n=>6+h*(1-n/mx);
  const css=k=>getComputedStyle(document.documentElement).getPropertyValue(k).trim(),fg=css('--fg'),mut=css('--mut'),hi=css('--hi'),acc=css('--acc'),mono=css('--mono');
  x.font='10px '+mono;x.fillStyle=mut;x.strokeStyle='rgba('+css('--liner')+',.08)';
- for(let g=0;g<=4;g++){const n=mx*g/4,y=Math.round(Y(n))+.5;x.beginPath();x.moveTo(L,y);x.lineTo(W-6,y);x.stroke();x.fillText(B(n),4,y+3)}
+ for(let g=0;g<=4;g++){const n=mx*g/4,y=Math.round(Y(n))+.5;x.beginPath();x.moveTo(L,y);x.lineTo(L+w,y);x.stroke();x.fillText(B(n),4,y+3)}
+ if(mig){x.fillStyle=css('--mig');x.textAlign='right';for(let g=0;g<=4;g++){const y=Math.round(6+h*(1-g/4))+.5;x.fillText(B(mm*g/4)+'/s',W-4,y+3)}x.textAlign='left';x.fillStyle=mut}
  if(hasPause){x.fillStyle='rgba('+css('--warmr')+',.07)';pts.forEach((v,i)=>{if(!v.paused)return;const a0=X(i?pts[i-1].t:v.t),b0=X(v.t);x.fillRect(a0,6,Math.max(1,b0-a0),h)})}
  // stacked bands: translucent fill between the series below and this one, with a glowing top edge
  const line=(a,b,f)=>{for(let i=a;i<=b;i++){const X0=X(pts[i].t),Y0=Y(f(i));i===a?x.moveTo(X0,Y0):x.lineTo(X0,Y0)}};
- for(let s=0;s<series.length;s++){if(!on(series[s]))continue;const col=pal[s%pal.length],lo=i=>s?stacks[i][s-1]:0;
+ for(let s=0;s<series.length;s++){if(!on(series[s]))continue;const col=colOf(series[s],s),lo=i=>s?stacks[i][s-1]:0;
   for(const [a,b] of segs){x.beginPath();line(a,b,i=>stacks[i][s]);for(let i=b;i>=a;i--)x.lineTo(X(pts[i].t),Y(lo(i)));x.closePath();
    x.fillStyle=col;x.globalAlpha=.3;x.fill();x.globalAlpha=1;
    x.beginPath();line(a,b,i=>stacks[i][s]);x.strokeStyle=col;x.lineWidth=1.3;x.stroke();x.lineWidth=1}}
  if(rss){x.setLineDash([4,3]);x.strokeStyle=fg;x.globalAlpha=.8;x.beginPath();rss.forEach((r,i)=>i?x.lineTo(X(pts[i].t),Y(r)):x.moveTo(X(pts[i].t),Y(r)));x.stroke();x.setLineDash([]);x.globalAlpha=1}
  if(peak){x.strokeStyle=hi;x.lineWidth=1.5;x.beginPath();for(const [a,b] of segs)line(a,b,i=>peak[i]);x.stroke();x.lineWidth=1}
  if(afree){x.setLineDash([6,2,1,2]);x.strokeStyle=css('--warm');x.lineWidth=1.5;x.beginPath();let up=false;afree.forEach((r,i)=>{if(r==null){up=false;return}up?x.lineTo(X(pts[i].t),Y(r)):x.moveTo(X(pts[i].t),Y(r));up=true});x.stroke();x.setLineDash([]);x.lineWidth=1}
+ if(mig){const Ym=n=>6+h*(1-n/mm);x.strokeStyle=css('--mig');x.lineWidth=1.6;x.shadowColor=x.strokeStyle;x.shadowBlur=4;x.beginPath();let up=false;mig.forEach((r,i)=>{if(r==null){up=false;return}up?x.lineTo(X(pts[i].t),Ym(r)):x.moveTo(X(pts[i].t),Ym(r));up=true});x.stroke();x.shadowBlur=0;x.lineWidth=1}
  if(swap){x.setLineDash([1,3]);x.strokeStyle=css('--bad');x.lineWidth=1.5;x.beginPath();swap.forEach((r,i)=>i?x.lineTo(X(pts[i].t),Y(r)):x.moveTo(X(pts[i].t),Y(r)));x.stroke();x.setLineDash([]);x.lineWidth=1}
  for(const [r,a] of [[sel,.13],[drag,.09]]){if(!r)continue;const a0=Math.max(L,X(r.from));let b0=Math.min(L+w,X(r.to));if(b0<=a0){if(r.from<T0&&r.to>=T0)b0=a0+3;else continue}
-  x.fillStyle=acc;x.globalAlpha=a;x.fillRect(a0,6,b0-a0,h);x.globalAlpha=1;x.strokeStyle=acc;x.shadowColor=acc;x.shadowBlur=6;x.strokeRect(a0+.5,6.5,b0-a0-1,h-1);x.shadowBlur=0}
+  const zc=r.zoom?fg:acc;x.fillStyle=zc;x.globalAlpha=r.zoom?.06:a;x.fillRect(a0,6,b0-a0,h);x.globalAlpha=1;x.strokeStyle=zc;if(r.zoom)x.setLineDash([4,3]);else{x.shadowColor=acc;x.shadowBlur=6}x.strokeRect(a0+.5,6.5,b0-a0-1,h-1);x.shadowBlur=0;x.setLineDash([])}
  for(const m of marks){if(m.t<T0||m.t>T1)continue;const mx0=Math.round(X(m.t))+.5;x.strokeStyle=hi;x.globalAlpha=.85;x.setLineDash([2,3]);x.beginPath();x.moveTo(mx0,6);x.lineTo(mx0,6+h);x.stroke();x.setLineDash([]);
   const lb='▼ '+m.label,rt=mx0+3+x.measureText(lb).width>L+w;x.fillStyle=hi;x.textAlign=rt?'right':'left';x.fillText(lb,mx0+(rt?-3:3),15);x.textAlign='left';x.globalAlpha=1}
- x.fillStyle=mut;x.fillText(T(T0),L,H-4);x.textAlign='right';x.fillText(T(T1),W-6,H-4);x.textAlign='left';
+ x.fillStyle=mut;x.fillText(T(T0),L,H-4);x.textAlign='right';x.fillText(T(T1),L+w,H-4);x.textAlign='left';
  chart={L,w,T0,T1,pts};
  // legend values: at the clicked tick, averaged over a selected range (peak: its highest), else the latest
  let at=sel?hist.filter(v=>v.t>sel.from&&v.t<=sel.to&&v[dim]&&Object.keys(v[dim]).length):[];
- if(dim!=='regions'&&at.some(v=>!v.paused))at=at.filter(v=>!v.paused);
- const when=at.length>1?`average of ${at.length} ticks ${T(at[0].t)} → ${T(at[at.length-1].t)}`:at.length?`at ${T(at[0].t)}`:paused?`at ${T(pts[pts.length-1].t)}`:'latest';
+ if(!rssDim()&&at.some(v=>!v.paused))at=at.filter(v=>!v.paused);
+ const when=at.length>1?`average of ${at.length} ticks ${T(at[0].t)} → ${T(at[at.length-1].t)}`:at.length?`at ${T(at[0].t)}`:paused||zoom?`at ${T(pts[pts.length-1].t)}`:'latest';
  if(!at.length)at=[pts[pts.length-1]];
  const avg=f=>at.reduce((s,v)=>s+f(v),0)/at.length,pr=v=>v.proc||{};
  const it=(k,body,title)=>`<span data-k="${esc(k)}" class="${on(k)?'':'off'}" title="${title?title+'. ':''}click: show/hide; shift-click: show only this (again: show all)">${body}</span>`;
  $('lg').innerHTML=`<span class="when" title="click a tick on the chart for its values, drag across it for averages over a range">${when}:</span>`+
-  series.map((k,i)=>it(k,`<i style="background:${pal[i%pal.length]}"></i>${esc(k)} ${B(avg(v=>val(v,k)))}`)).join('')+
-  (dim!=='regions'?it('#rss',`<span style="color:var(--fg)">- - -</span> RSS ${B(avg(v=>pr(v).rss||0))}`):'')+
+  series.map((k,i)=>it(k,`<i style="background:${colOf(k,i)}"></i>${esc(k)} ${B(avg(v=>val(v,k)))}`)).join('')+
+  (!rssDim()?it('#rss',`<span style="color:var(--fg)">- - -</span> RSS ${B(avg(v=>pr(v).rss||0))}`):'')+
   (hasPeak?it('#peak',`<i style="background:${hi};height:2px;box-shadow:0 0 6px ${hi}"></i>traced peak ${B(Math.max(...at.map(v=>v.traced_peak||v.traced||0)))}`,'highest traced live bytes within each tick, in event order: shows spikes allocated and freed between two ticks; over a range, the highest of them'):'')+
   (hasAf?it('#afree',`<span style="color:var(--warm)">-·-</span> allocator free ${B(avg(v=>(v.heap||{}).free||0))}`,'free memory the allocator holds (glibc arenas, jemalloc dirty and active-page slack, tcmalloc caches): in RSS but not in use'):'')+
+  (hasMig?it('#mig',`<i style="background:var(--mig);height:2px"></i>NUMA migrations ${B(avg(v=>v.numa?v.numa.proc_migrated||0:0))}/s`,'pages of this process moved between nodes by NUMA balancing (its threads\' numa_pages_migrated, read every 10 s), in bytes per second; scale on the right'):'')+
   (hasSwap?it('#swap',`<span style="color:var(--bad)">····</span> swap ${B(avg(v=>pr(v).swap||0))}`,'swapped-out bytes of the process (VmSwap)'):'')+
   (hasPause?`<span title="allocation tracing was paused from the toolbar: traced series are left out there; RSS and regions continue"><i style="background:rgba(var(--warmr),.3)"></i>tracing paused</span>`:'');
- lgKeys=[...series,...(dim!=='regions'?['#rss']:[]),...(hasPeak?['#peak']:[]),...(hasAf?['#afree']:[]),...(hasSwap?['#swap']:[])];
+ lgKeys=[...series,...(hasMig?['#mig']:[]),...(!rssDim()?['#rss']:[]),...(hasPeak?['#peak']:[]),...(hasAf?['#afree']:[]),...(hasSwap?['#swap']:[])];
 }
 // legend: click hides/shows an item, shift-click shows only it. On mousedown: the legend is redrawn every tick,
 // which would swallow a click whose mousedown and mouseup land on different copies.
@@ -538,17 +630,29 @@ function snap(a,b){const ts=chart.pts.map(v=>v.t);let from=ts[0],to=ts[ts.length
  // started at the left end of the whole history (nearer to its first sample than to the second): include the first tick
  if(ts[0]===first()&&a<=(ts[0]+(ts[1]||ts[0]))/2)return {from:ts[0]-1,to:Math.max(to,ts[0])};
  if(to<=from){const i=ts.indexOf(from);if(i>0)from=ts[i-1];else to=ts[Math.min(1,ts.length-1)]}return {from,to}}
-$('cv').onmousedown=e=>{if(!chart)return;const t=tAt(e);drag={a:t,from:t,to:t,x:e.clientX};e.preventDefault()};
+$('cv').onmousedown=e=>{if(!chart||e.button)return;const t=tAt(e);drag={a:t,from:t,to:t,x:e.clientX,zoom:e.ctrlKey||e.metaKey};e.preventDefault()};
+$('cv').oncontextmenu=e=>{if(e.ctrlKey)e.preventDefault()}; // macOS: ctrl-click opens the context menu
+$('cv').ondblclick=()=>{clearTimeout(clickT);if(zoom)setZoom(null)};
+let clickT=0; // while zoomed, a click waits for a possible second one (double-click: zoom out, not a tick)
 addEventListener('mousemove',e=>{if(!drag||!chart)return;const t=tAt(e);drag.from=Math.min(drag.a,t);drag.to=Math.max(drag.a,t);draw()});
 addEventListener('mouseup',e=>{if(!drag||!chart)return;const d=drag;drag=null;
- if(Math.abs(e.clientX-d.x)<4){const t=d.a,p=chart.pts;let i=p.findIndex(v=>v.t>=t);if(i<0)i=p.length-1;if(i>0&&Math.abs(p[i-1].t-t)<Math.abs(p[i].t-t))i--;if(i===0&&p[0].t!==first())i=1;sel=i?{from:p[i-1].t,to:p[i].t}:{from:p[0].t-1,to:p[0].t}}
+ if(d.zoom){if(Math.abs(e.clientX-d.x)>=4)setZoom(snap(d.from,d.to));else draw();return}
+ const pick=()=>{store.set('sel',JSON.stringify(sel));if(!paused)$('pause').click();draw();showRange()};
+ if(Math.abs(e.clientX-d.x)<4){if(e.detail>1)return;const t=d.a,p=chart.pts;let i=p.findIndex(v=>v.t>=t);if(i<0)i=p.length-1;if(i>0&&Math.abs(p[i-1].t-t)<Math.abs(p[i].t-t))i--;if(i===0&&p[0].t!==first())i=1;
+  const s1=i?{from:p[i-1].t,to:p[i].t}:{from:p[0].t-1,to:p[0].t};if(zoom){clickT=setTimeout(()=>{sel=s1;pick()},280);return}sel=s1}
  else sel=snap(d.from,d.to);
- store.set('sel',JSON.stringify(sel));if(!paused)$('pause').click();draw();showRange()});
+ pick()});
 $('cv').onmousemove=e=>{if(drag||!chart)return;const t=tAt(e),p=chart.pts;let v=p[0];for(const q of p)if(Math.abs(q.t-t)<Math.abs(v.t-t))v=q;
  const sw=(v.proc||{}).swap,rs=v.region_swap;
  const tip=$('tip');tip.innerHTML=`${T(v.t)}${v.paused?' · <b>tracing paused</b>':''}<br>RSS ${B((v.proc||{}).rss)}`+(sw?` · swap ${B(sw)}`+(rs?' ('+Object.entries(rs).sort((a,b)=>b[1]-a[1]).map(([k,n])=>esc(k)+' '+B(n)).join(', ')+')':''):'')+(v.has_trace?` · traced ${B(v.traced)}`+(v.traced_peak>v.traced?` · peak in tick ${B(v.traced_peak)}`:'')+`<br>allocated ${B(v.alloc_rate)}/s · freed ${B(v.free_rate)}/s`:'');
  tip.style.display='block';tip.style.left=Math.min(e.clientX+12,innerWidth-530)+'px';tip.style.top=(e.clientY+14)+'px'};
 $('cv').onmouseleave=()=>$('tip').style.display='none';
+// Overview tables: a header over a numeric column (cells of class n) is right-aligned with its values. Tables are
+// rewritten by innerHTML on every tick, so this runs on each rewrite.
+function alignHeads(t){const rs=[...t.rows],hd=rs.find(r=>r.cells.length&&r.cells[0].tagName==='TH');if(!hd)return;const n=hd.cells.length;
+ const body=rs.find(r=>r!==hd&&r.cells.length===n&&r.cells[0].tagName==='TD');if(!body)return;
+ for(let i=0;i<n;i++)hd.cells[i].classList.toggle('n',body.cells[i].classList.contains('n'))}
+new MutationObserver(ms=>{const ts=new Set();for(const m of ms){const t=m.target.closest&&m.target.closest('table');if(t)ts.add(t)}ts.forEach(alignHeads)}).observe($('ov'),{childList:true,subtree:true});
 async function showRange(){
  syncRange();loadArenasSel();const el=$('rng');el.classList.toggle('hidden',!sel);if(!sel)return;
  const q=new URLSearchParams({from:sel.from,to:sel.to});let r={};try{r=await (await fetch('/range?'+q)).json()}catch(e){}
@@ -612,7 +716,7 @@ function threads(v){
 const WRT=/^(_int_malloc|_int_realloc|__libc_malloc|malloc|calloc|realloc|free|posix_memalign|aligned_alloc|memalign|operator new|operator delete|my_malloc|my_realloc|my_raw_malloc|my_raw_realloc|my_internal_malloc|my_internal_realloc|my_memdup|my_strdup|my_once_alloc|__libc_|ut::detail::|ut::.*(alloc|new)|mem_heap_|\[anon mmap\]|std::__new_allocator|std::allocator|Stateful_allocator|Ut_allocator|tcmalloc::|TCMallocInternal|__wt_(calloc|malloc|realloc|realloc_noclear|memdup|strndup|buf_grow_worker|scr_alloc_func)\b|__realloc_func|mongo::mongoMalloc|mongo::mongoRealloc)/;
 const WR=new RegExp('^(\\[fault|'+WRT.source.slice(2)); // tables also hide the [fault: region] leaf
 let stacks=[],focus=[],rects=[],lastRoot=null;
-['xm','xrole','xsub'].forEach(id=>$(id).onchange=()=>{focus=[];loadStacks()});
+['xm','xrole','xsub','xnode'].forEach(id=>$(id).onchange=()=>{focus=[];$('xnode').disabled=$('xm').value!=='live';loadStacks()});
 $('xv').onchange=()=>{focus=[];build()};$('xw').onchange=()=>{focus=[];build()};$('xq').oninput=()=>build();
 $('xtid').onchange=()=>{focus=[];loadStacks()};$('xr').onclick=loadStacks;
 document.querySelectorAll('[data-clr]').forEach(b=>b.onclick=()=>{const i=$(b.dataset.clr);i.value='';
@@ -633,14 +737,14 @@ function renderSrc(name,r){
   (srcPin?'':' <span class="hint">· click the frame to pin</span>');
  if(srcPin)$('srcx').onclick=()=>{srcPin=false;srcFrame='';$('src').textContent='hover a frame for its source location · click to pin it'}}
 const rangeArgs=()=>$('xm').value.startsWith('range_')&&sel?{from:sel.from,to:sel.to}:{};
-function exportURL(path){return path+'?'+new URLSearchParams({metric:$('xm').value,role:$('xrole').value,subsys:$('xsub').value,
+function exportURL(path){return path+'?'+new URLSearchParams({metric:$('xm').value,role:$('xrole').value,subsys:$('xsub').value,...nodeArg(),
  tid:$('xtid').value.trim(),view:$('xv').value==='callers'?'callers':'flame',wrappers:$('xw').checked?'hide':'show',download:1,...rangeArgs()})}
 function download(url){if(window.mhpOffline)return mhpOffline.download(url);const a=document.createElement('a');a.href=url;a.download='';document.body.appendChild(a);a.click();a.remove()}
 $('xsvg').onclick=()=>download(exportURL('/flame.svg'));$('xrep').onclick=()=>{if(sel)download('/report.html?'+new URLSearchParams({role:$('xrole').value,subsys:$('xsub').value,tid:$('xtid').value.trim(),from:sel.from,to:sel.to,download:1}))};$('xfold').onclick=()=>download(exportURL('/folded'));$('xpp').onclick=()=>download(exportURL('/pprof'));
 async function loadStacks(){
  if(!info.drilldown){$('xnote').textContent='Drill-down needs a stack source: run mhp as root (page faults; eBPF heap stacks) and/or start the target via "mhp run -- …" / LD_PRELOAD=libmhp.so (heap).';return}
  if($('xm').value.startsWith('range_')&&!sel){$('xm').value=info.heap?'live':'faults_window'}
- const p=new URLSearchParams({metric:$('xm').value,role:$('xrole').value,subsys:$('xsub').value,tid:$('xtid').value.trim(),...rangeArgs()});
+ const p=new URLSearchParams({metric:$('xm').value,role:$('xrole').value,subsys:$('xsub').value,tid:$('xtid').value.trim(),...nodeArg(),...rangeArgs()});
  try{stacks=await (await fetch('/stacks?'+p)).json()||[]}catch(e){stacks=[]}build()}
 function tree(){
  const inv=$('xv').value==='callers',hide=$('xw').checked,growth=/growth|net/.test($('xm').value);
@@ -731,24 +835,83 @@ $('offl').onclick=()=>download('/offline.html');
 $('trc').onclick=async()=>{const r=await fetch('/tracer?on='+(tracerOn?0:1),{method:'POST',headers:{'X-MHP':'1'}});if(r.ok)tracerOn=!tracerOn;showTracer()};
 
 // ---------- main loop ----------
+// NUMA (procfs numa.go, track/nodes.go): memory per node, where allocations land, migrations, and which stacks'
+// live memory is on which node
+const rssDim=()=>dim==='regions'||dim==='by_node';
+// by_node: the process's resident memory per node (numa_maps), as a chart dimension
+function byNode(v){const p=v.numa&&v.numa.proc;if(p&&Object.keys(p).length)v.by_node=Object.fromEntries(Object.entries(p).map(([k,n])=>['node '+k,n]))}
+const nodeName=k=>+k<0?'not resident':'node '+k;
+const nodeColor=k=>+k<0?'rgba(var(--liner),.3)':npal[+k%npal.length];
+function nodeBar(m){const e=Object.entries(m||{}).map(([k,b])=>[+k,b]).filter(x=>x[1]>0).sort((a,b)=>(a[0]<0)-(b[0]<0)||a[0]-b[0]),tot=e.reduce((s,x)=>s+x[1],0);if(!tot)return '';
+ return `<span class="nbar">${e.map(([k,b])=>`<i style="width:${(100*b/tot).toFixed(1)}%;background:${nodeColor(k)}" title="${nodeName(k)}: ${B(b)} (${(100*b/tot).toFixed(0)} %)"></i>`).join('')}</span>`}
+const nodeArg=()=>info.numa&&$('xnode').value!==''&&($('xm').value==='live')?{node:$('xnode').value}:{};
+function nodeSelect(n){const el=$('xnode'),cur=el.value,ids=(n.nodes||[]).map(x=>x.id);if(n.traced&&n.traced[-1])ids.push(-1);
+ const want=ids.join(',');if(el.dataset.ids===want){el.disabled=$('xm').value!=='live';return}el.dataset.ids=want;
+ el.innerHTML='<option value="">all NUMA nodes</option>'+ids.map(i=>`<option value="${i}">${i<0?'not resident':'node '+i}</option>`).join('');el.value=ids.map(String).includes(cur)?cur:'';el.disabled=$('xm').value!=='live'}
+function numaPanel(v){
+ const n=v.numa,w=$('numw');w.classList.toggle('hidden',!n);if(!n)return;
+ const nodes=n.nodes||[],R=x=>B(x)+'/s',pc=(a,b)=>b?(100*a/b).toFixed(0)+' %':'–',sum=m=>Object.values(m||{}).reduce((s,x)=>s+x,0);
+ const bal=n.balancing===0?'off':n.balancing===1?'on':n.balancing===2?'memory tiering':n.balancing>0?'mode '+n.balancing:'unknown';
+ $('numh').textContent=`${nodes.length} node${nodes.length===1?'':'s'} · numa_balancing ${bal}`+(n.proc_t?` · numa_maps read ${T(n.proc_t)}`:'')+(n.traced_t?` · stacks by node ${T(n.traced_t)}`:'');
+ const proc=n.proc||{},ptot=sum(proc),cg=n.cgroup_nodes,tr=n.traced,ttot=sum(tr);
+ $('numt').innerHTML=`<tr><th>node</th><th>CPUs</th><th class="n" title="MemTotal − MemFree of the node">used / total</th><th class="n">free</th><th class="n" title="the process's resident pages on the node (numa_maps; read with smaps)">process</th>`+
+  (cg?`<th class="n" title="the process's cgroup ${esc(n.cgroup||'')}: anon + file pages on the node (memory.numa_stat)">cgroup</th>`:'')+(tr?'<th class="n" title="the tracer\'s live samples on the node (move_pages on the page under each sample)">traced live</th>':'')+
+  `<th class="n" title="live threads by the node of the CPU they last ran on, and their CPU use">threads · CPU</th><th class="n" title="page allocations on this node, machine-wide (numastat): local_node = for a task running on this node">allocated · local</th><th class="n" title="other_node: allocated on this node for a task running on another node (remote memory for that task)">remote</th><th class="n" title="numa_miss: allocated here because the preferred node was full">miss</th></tr>`+
+  nodes.map(x=>{const used=x.total-x.free,f=x.total?100*used/x.total:0;
+   return `<tr><td><i style="display:inline-block;width:9px;height:9px;background:${nodeColor(x.id)}"></i> ${x.id}</td><td>${esc(x.cpus||'')}</td>`+
+    `<td class="n">${B(used)} / ${B(x.total)}<div class="meter"><i class="${f>95?'bad':f>85?'warn':''}" style="width:${f.toFixed(1)}%"></i></div></td><td class="n">${B(x.free)}</td>`+
+    `<td class="n">${n.proc?B(proc[x.id]||0)+' <span class="note">'+pc(proc[x.id]||0,ptot)+'</span>':'–'}</td>`+(cg?`<td class="n">${B(cg[x.id]||0)}</td>`:'')+
+    (tr?`<td class="n">${B(tr[x.id]||0)} <span class="note">${pc(tr[x.id]||0,ttot)}</span></td>`:'')+
+    `<td class="n">${(n.threads||{})[x.id]||0} · ${Math.round((n.cpu||{})[x.id]||0)} %</td><td class="n">${R(x.hit)} · ${R(x.local)}</td><td class="n">${R(x.other)}</td><td class="n">${R(x.miss)}</td></tr>`}).join('')+
+  (tr&&tr[-1]?`<tr><td colspan=${5+(cg?1:0)} class="note">traced live not resident (never touched, or swapped out)</td><td class="n">${B(tr[-1])} <span class="note">${pc(tr[-1],ttot)}</span></td><td colspan=4></td></tr>`:'');
+ // notes: migrations, imbalance
+ const sy=n.sys||{},notes=[];
+ // over the selected range, else the whole kept history: what moved in all, its peak, and where the CPU time went
+ const W=hist.filter(x=>x.numa&&(!sel||x.t>sel.from&&x.t<=sel.to)),dur=ms=>{const m=Math.round(ms/6e4);return m<2?Math.round(ms/1e3)+' s':m<120?m+' min':(m/60).toFixed(1)+' h'},
+  span=W.length>1?`${sel?'in the selected range':'since '+T(W[0].t)} (${dur(W[W.length-1].t-W[0].t)})`:'';
+ let moved=0,smoved=0,pk={r:0,t:0};const cpuW={};
+ W.forEach((x,i)=>{const m=x.numa;if(i){const dt=(x.t-W[i-1].t)/1e3;moved+=(m.proc_migrated||0)*dt;smoved+=((m.sys||{}).migrated||0)*dt}
+  if((m.proc_migrated||0)>pk.r)pk={r:m.proc_migrated,t:x.t};for(const [k,c] of Object.entries(m.cpu||{}))cpuW[k]=(cpuW[k]||0)+c/W.length});
+ if(nodes.length<2)notes.push('This machine has one NUMA node, so all memory is local. The per-node view matters on multi-socket servers and on VMs with several nodes.');
+ if(span&&(moved>0||smoved>0))notes.push(`Migrations ${span}: NUMA balancing moved <b>${B(moved)}</b> of this process's pages${pk.r?` (highest ${R(pk.r)} at ${T(pk.t)})`:''}, ${B(smoved)} machine-wide.`);
+ notes.push(`Now: NUMA balancing moves <b>${R(n.proc_migrated||0)}</b> of this process's pages (its threads' <code>numa_pages_migrated</code>, every 10 s)`+(n.cgroup_migrated!=null&&n.cgroup?`, ${R(n.cgroup_migrated||0)} in its cgroup`:'')+
+  `; machine-wide ${R(sy.migrated||0)} by NUMA balancing and ${R(sy.migrate_ok||0)} for any reason (${R(sy.migrate_fail||0)} failed)`+
+  (sy.hint_faults?`, ${Math.round(sy.hint_faults).toLocaleString()} NUMA hinting faults/s (${pc(sy.hint_local||0,sy.hint_faults)} found the page local)`:'')+
+  (sy.promoted||sy.demoted?`, tiering: ${R(sy.promoted||0)} promoted, ${R(sy.demoted||0)} demoted`:'')+'.'+(n.balancing===0&&nodes.length>1?' NUMA balancing is off (<code>kernel.numa_balancing</code>): pages stay where they were first touched.':'')+(n.preferred>=0?` The main thread prefers node ${n.preferred}.`:''));
+ // the hint needs real load: on average half a CPU or more over the window
+ const cpuSum=Object.values(cpuW).reduce((a,b)=>a+b,0);
+ if(nodes.length>1&&ptot>0&&cpuSum>=50){const big=Object.entries(proc).sort((a,b)=>b[1]-a[1])[0],cpuOff=cpuSum-(cpuW[big[0]]||0);
+  if(big[1]>.8*ptot&&cpuOff>.3*cpuSum)notes.push(`<b>${pc(big[1],ptot)}</b> of the process's memory is on node ${big[0]}, while ${pc(cpuOff,cpuSum)} of its CPU time ${span} ran on other nodes: those accesses are remote. Memory is placed where it is first touched, so one thread filling a large buffer at startup puts all of it on its own node. Interleaving spreads it evenly: <code>innodb_numa_interleave=ON</code> for the InnoDB buffer pool, or <code>numactl --interleave=all</code> for the whole server.`)}
+ const hit=nodes.reduce((s,x)=>s+x.local,0),oth=nodes.reduce((s,x)=>s+x.other,0);
+ if(nodes.length>1&&oth>.1*(hit+oth)&&oth>1<<20)notes.push(`Machine-wide, <b>${pc(oth,hit+oth)}</b> of page allocations now land on a node other than the one the allocating task runs on (numastat <code>other_node</code>).`);
+ if(n.traced_t)notes.push(`Which code's memory is on which node: <b>Top live stacks</b> (04), from the node of a random page of each sampled live allocation and of random pages spread over each traced mapping${n.traced_scaled?' (more samples than the budget: an even spread of them stands for all)':''}; ${(n.traced_pages||0).toLocaleString()} pages asked in ${(n.traced_cost_ns/1e6).toFixed(1)} ms.`);
+ // numa_maps is read with smaps (it walks every page, so on a big process seldom): the process and traced columns can be minutes apart
+ if(n.proc_t&&n.traced_t&&Math.abs(n.traced_t-n.proc_t)>3e4)notes.push(`The <b>process</b> column (numa_maps, read with smaps, which walks every page, so less often on a big process) is from ${T(n.proc_t)}, ${dur(Math.abs(n.traced_t-n.proc_t))} ${n.proc_t<n.traced_t?'before':'after'} the <b>traced live</b> column: memory moved between nodes in between shows in one and not the other.`);
+ $('numn').innerHTML=notes.join('<br>');
+ // the process's memory by region class and node (numa_maps; latest view only)
+ const reg=Object.entries(n.proc_regions||{}).map(([k,m])=>[k,m,sum(m)]).sort((a,b)=>b[2]-a[2]).slice(0,10);
+ $('numr').innerHTML=reg.length?`<tr><th>region class</th><th class="n">resident</th>${nodes.map(x=>`<th class="n">node ${x.id}</th>`).join('')}<th>by node</th></tr>`+reg.map(([k,m,t])=>`<tr><td>${esc(k)}</td><td class="n">${B(t)}</td>${nodes.map(x=>`<td class="n">${B(m[x.id]||0)}</td>`).join('')}<td>${nodeBar(m)}</td></tr>`).join(''):'';
+}
 function render(){const v=hist[hist.length-1];if(!v)return;masthead(v);
- if(tab==='ov'){gauges(v);stackRows($('top'),v.top,'t');stackRows($('grow'),v.growers,'g');accounting(v);arenaPanel();leakPanel();$('fltw').classList.toggle('hidden',!v.has_faults);if(v.has_faults){stackRows($('flt'),v.faulters,'f');$('fw').textContent='last '+v.growth_secs+' s'}$('gw').textContent='last '+v.growth_secs+' s';draw()}
+ if(tab==='ov'){gauges(v);stackRows($('top'),v.top,'t');stackRows($('grow'),v.growers,'g');accounting(v);arenaPanel();leakPanel();numaPanel(v);$('fltw').classList.toggle('hidden',!v.has_faults);if(v.has_faults){stackRows($('flt'),v.faulters,'f');$('fw').textContent='last '+v.growth_secs+' s'}$('gw').textContent='last '+v.growth_secs+' s';draw()}
  if(tab==='th')threads(v);
+ if(v.numa)nodeSelect(v.numa);
  fillSelect($('xrole'),(v.threads||[]).map(t=>t.role),'all roles');fillSelect($('xsub'),Object.keys(v.by_subsys||{}).concat(Object.keys(v.by_area||{})),'all sub-systems');
 }
 fetch('/info').then(r=>r.json()).then(i=>{info=i||{};
  if(info.retention_s){for(const o of $('win').options)o.disabled=+o.value>info.retention_s&&o.value!=='86400';if(win>info.retention_s){win=86400;$('win').value=win}}$('trc').classList.toggle('hidden',!info.tracer);tracerOn=!info.paused;showTracer();$('arr').classList.toggle('hidden',!info.arenas);loadPeaks();
+ $('dimnode').hidden=!info.numa;$('xnode').classList.toggle('hidden',!info.numa);if(!info.numa&&dim==='by_node'){dim='by_subsys';$('dim').value=dim}
  document.querySelectorAll('#xm option.heap').forEach(o=>o.disabled=!info.heap);document.querySelectorAll('#xm option.flt').forEach(o=>o.disabled=!info.faults);
  if(!info.heap&&info.faults)$('xm').value='faults_window';syncRange()}).catch(()=>{});
 fetch('/arenas').then(r=>r.json()).then(a=>{if(a&&!arLatest){arLatest=a;if(tab==='ov')arenaPanel()}}).catch(()=>{});
-fetch('/history').then(r=>r.json()).then(h=>{hist=h||[];
+fetch('/history').then(r=>r.json()).then(h=>{hist=h||[];hist.forEach(byNode);
  try{const s0=JSON.parse(store.get('sel','')||'null');if(s0&&hist.length&&s0.from>=hist[0].t-1&&s0.to<=hist[hist.length-1].t)sel=s0;else store.set('sel','')}catch(e){store.set('sel','')}
  if(paused&&(!hist.length||frozenAt<hist[0].t)){paused=false;frozenAt=0;store.set('frozen','')} // older than the kept history
  pauseLabel();fitWin();showTab(tab);if(sel)showRange()}).catch(()=>showTab(tab));
 const es=new EventSource('/events');
 es.onopen=()=>{$('st').className='pill ok';$('st').innerHTML='<i></i>live'};es.onerror=()=>{$('st').className='pill badp';$('st').innerHTML='<i></i>disconnected'};
 // like the server (live.Detail), only the newest 120 views keep their tables; older ones feed the chart only
-const slim=v=>{for(const k of ['threads','top','growers','faulters','tracers','pfs','heap','leaks'])delete v[k]};
+const slim=v=>{for(const k of ['threads','top','growers','faulters','tracers','pfs','heap','leaks'])delete v[k];if(v.numa){delete v.numa.stacks;delete v.numa.proc_regions}};
 // colour theme: light by default, dark when chosen (kept in this browser, offline copies included)
 const isDark=()=>document.documentElement.dataset.theme==='dark';
 function syncTheme(){$('theme').textContent=isDark()?'☀ light':'☾ dark'}
@@ -756,7 +919,7 @@ $('theme').onclick=()=>{const r=document.documentElement;if(isDark())delete r.da
  try{localStorage.setItem('mhp-theme',isDark()?'dark':'light')}catch(e){}syncTheme();readPal();
  if(tab==='ov')draw();else if(tab==='ex')build()};
 syncTheme();
-es.onmessage=e=>{const v=JSON.parse(e.data);if(v.arenas)arLatest=v.arenas;hist.push(v);if(hist.length>121)slim(hist[hist.length-122]);
+es.onmessage=e=>{const v=JSON.parse(e.data);byNode(v);if(v.arenas)arLatest=v.arenas;hist.push(v);if(hist.length>121)slim(hist[hist.length-122]);
  while(hist.length>(info.history_views||600))hist.shift();if(!paused)render()};
 setInterval(()=>{if(tab==='ex'&&$('xa').checked&&!paused)loadStacks()},3000);
 addEventListener('resize',()=>{draw();build()});

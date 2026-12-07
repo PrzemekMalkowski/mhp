@@ -8,12 +8,14 @@ package mongostat
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,7 +46,13 @@ type Source struct {
 	mu                       sync.Mutex
 	restore                  bool // mhp set the sampling interval: put it back to 0 on Restore
 	Version                  string
-	PSMDBVersion             string // buildInfo.psmdbVersion: set on Percona Server for MongoDB ("8.3.17-5")
+	// CachesEvery is the interval of serverStatus({tcmalloc: 2}) readings, tcmalloc's caches per CPU (default 30 s)
+	CachesEvery  time.Duration
+	lastCaches   time.Time
+	prevCPU      map[int][3]int64 // the previous reading's overflows, underflows and reclaims per CPU
+	prevCPUT     time.Time
+	warnings     []string // mongod's startup warnings about its allocator
+	PSMDBVersion string   // buildInfo.psmdbVersion: set on Percona Server for MongoDB ("8.3.17-5")
 }
 
 func (s *Source) parseURI() error {
@@ -211,6 +219,7 @@ func (s *Source) setup() {
 		s.Version, _ = r["version"].(string)
 		s.PSMDBVersion, _ = r["psmdbVersion"].(string) // Percona Server for MongoDB only
 	}
+	s.warnings = s.allocWarnings()
 	r, err := s.run(mongo.D{{Key: "getParameter", Val: 1}, {Key: "heapProfilingSampleIntervalBytes", Val: 1}})
 	if err != nil {
 		log.Printf("MongoDB: cannot read heapProfilingSampleIntervalBytes: %v", err)
@@ -267,18 +276,101 @@ func (s *Source) Restore() {
 	log.Print("MongoDB: tcmalloc sampling switched off again (heapProfilingSampleIntervalBytes=0)")
 }
 
-// Poll reads serverStatus once.
-func (s *Source) poll() (*model.PFSStats, *model.HeapStats, error) {
-	t0 := time.Now()
-	r, err := s.run(mongo.D{{Key: "serverStatus", Val: 1}, {Key: "metrics", Val: 0}, {Key: "locks", Val: 0}, {Key: "tcmalloc", Val: 1}})
+// allocWarnings returns mongod's startup warnings about its memory allocator (getLog startupWarnings): Google
+// tcmalloc's per-CPU caches stay off while glibc registers rseq (8.0+ asks for GLIBC_TUNABLES=glibc.pthread.rseq=0),
+// and it asks for transparent huge pages.
+func (s *Source) allocWarnings() []string {
+	r, err := s.run(mongo.D{{Key: "getLog", Val: "startupWarnings"}})
 	if err != nil {
-		return nil, nil, err
+		return nil
+	}
+	lines, _ := r["log"].(mongo.A)
+	var out []string
+	for _, l := range lines {
+		str, _ := l.(string)
+		var e struct {
+			Msg  string         `json:"msg"`
+			Attr map[string]any `json:"attr"`
+		}
+		if json.Unmarshal([]byte(str), &e) != nil {
+			continue
+		}
+		alloc, _ := e.Attr["allocator"].(string)
+		if alloc == "" && !strings.Contains(e.Msg, "tcmalloc") && !strings.Contains(e.Msg, "rseq") {
+			continue
+		}
+		w := e.Msg
+		if f, _ := e.Attr["sysfsFile"].(string); f != "" {
+			w = fmt.Sprintf("%s is %v, mongod asks for %v", f, e.Attr["currentValue"], e.Attr["desiredValue"])
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// caches reads tcmalloc's verbosity-2 section: its caches per CPU (nil without them, as on mongod before 8.0).
+func (s *Source) caches(r mongo.M, cost time.Duration) *model.ArenaStats {
+	tc := mongo.Doc(r["tcmalloc"])
+	if tc == nil || tc.Path("tcmalloc") == nil || tc["usingPerCPUCaches"] == nil {
+		return nil
+	}
+	n := func(keys ...string) int64 { return mongo.Int(tc.Path(keys...)) }
+	per, _ := tc["usingPerCPUCaches"].(bool)
+	c := &model.TCCaches{PerCPU: per, MaxPerCPU: n("maxPerCPUCacheSizeBytes"), ThreadCaches: n("tcmalloc", "thread_cache_count"),
+		InUse: n("generic", "bytes_in_use_by_app"), Physical: n("generic", "physical_memory_used"), Held: n("tcmalloc", "total_bytes_held"),
+		CPUFree: n("tcmalloc", "cpu_free"), ThreadFree: n("tcmalloc", "thread_cache_free"),
+		TransferFree: n("tcmalloc", "transfer_cache_free") + n("tcmalloc", "sharded_transfer_cache_free"), CentralFree: n("tcmalloc", "central_cache_free"),
+		PageHeapFree: n("tcmalloc", "pageheap_free_bytes"), Unmapped: n("tcmalloc", "pageheap_unmapped_bytes"),
+		Metadata: n("tcmalloc", "metadata_bytes"), ReleaseRate: n("tcmalloc", "release_rate"), Warnings: s.warnings}
+	if c.InUse == 0 {
+		c.InUse = n("generic", "current_allocated_bytes")
+	}
+	now := time.Now()
+	secs := now.Sub(s.prevCPUT).Seconds()
+	cur := map[int][3]int64{}
+	for k, v := range mongo.Doc(tc.Path("tcmalloc", "cpuCache")) {
+		cpu, err := strconv.Atoi(k)
+		d := mongo.Doc(v)
+		if err != nil || d == nil {
+			continue
+		}
+		x := model.CPUCache{CPU: cpu, Used: mongo.Int(d["used_bytes"]), Allocated: mongo.Int(d["allocated"]), Capacity: mongo.Int(d["capacity"])}
+		ctr := [3]int64{mongo.Int(d["overflows"]), mongo.Int(d["underflows"]), mongo.Int(d["reclaims"])}
+		if p, ok := s.prevCPU[cpu]; ok && secs > 0 {
+			rate := func(i int) float64 { return float64(max(0, ctr[i]-p[i])) / secs }
+			x.Overflow, x.Underflow, x.Reclaim = rate(0), rate(1), rate(2)
+		}
+		cur[cpu] = ctr
+		c.CPUs = append(c.CPUs, x)
+	}
+	sort.Slice(c.CPUs, func(i, j int) bool { return c.CPUs[i].CPU < c.CPUs[j].CPU })
+	s.prevCPU, s.prevCPUT = cur, now
+	return &model.ArenaStats{T: now.UnixMilli(), Allocator: "tcmalloc", CostNs: cost.Nanoseconds(), TC: c}
+}
+
+// Poll reads serverStatus once; every CachesEvery with tcmalloc's caches per CPU too (ar).
+func (s *Source) poll() (st *model.PFSStats, h *model.HeapStats, ar *model.ArenaStats, err error) {
+	t0 := time.Now()
+	every := s.CachesEvery
+	if every == 0 {
+		every = 30 * time.Second
+	}
+	verb := 1
+	if time.Since(s.lastCaches) >= every {
+		verb, s.lastCaches = 2, t0
+	}
+	r, err := s.run(mongo.D{{Key: "serverStatus", Val: 1}, {Key: "metrics", Val: 0}, {Key: "locks", Val: 0}, {Key: "tcmalloc", Val: verb}})
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	cost := time.Since(t0)
+	if verb == 2 {
+		ar = s.caches(r, cost)
+	}
 	n := func(keys ...string) int64 { return mongo.Int(r.Path(keys...)) }
 	alloc := n("tcmalloc", "generic", "current_allocated_bytes")
 	wt := n("wiredTiger", "cache", "bytes currently in the cache")
-	st := &model.PFSStats{Source: "mongodb", Total: alloc, ByArea: map[string]int64{}, Threads: map[int]model.PFSThread{}}
+	st = &model.PFSStats{Source: "mongodb", Total: alloc, ByArea: map[string]int64{}, Threads: map[int]model.PFSThread{}}
 	if r.Path("wiredTiger") != nil {
 		st.ByArea["WiredTiger cache"] = wt
 		st.ByArea["WiredTiger cache, dirty"] = n("wiredTiger", "cache", "tracked dirty bytes in the cache")
@@ -287,7 +379,6 @@ func (s *Source) poll() (*model.PFSStats, *model.HeapStats, error) {
 	st.ByArea["tcmalloc allocated, not WiredTiger cache"] = alloc - wt
 	st.MemoryUsed = n("mem", "resident") << 20
 	st.Counters = counters(r)
-	var h *model.HeapStats
 	if tc := mongo.Doc(r["tcmalloc"]); tc != nil {
 		t := func(k string) int64 { return mongo.Int(tc.Path("tcmalloc", k)) }
 		h = &model.HeapStats{Allocator: "tcmalloc", Via: "serverStatus", InUse: alloc, CostNs: cost.Nanoseconds(),
@@ -300,7 +391,7 @@ func (s *Source) poll() (*model.PFSStats, *model.HeapStats, error) {
 		s.Totals(alloc, wt)
 	}
 	s.threads(st)
-	return st, h, nil
+	return st, h, ar, nil
 }
 
 // counterPaths are the serverStatus counters a growing stack is compared with (leak report: bytes per event).
@@ -399,13 +490,14 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 		if err == nil {
 			var st *model.PFSStats
 			var h *model.HeapStats
-			if st, h, err = s.poll(); err == nil {
+			var ar *model.ArenaStats
+			if st, h, ar, err = s.poll(); err == nil {
 				if failing {
 					log.Print("MongoDB cross-check connected")
 				}
 				failing = false
 				select {
-				case out <- model.Tick{T: time.Now(), PFS: st, Heap: h}:
+				case out <- model.Tick{T: time.Now(), PFS: st, Heap: h, Arenas: ar}:
 				case <-ctx.Done():
 					return nil
 				}

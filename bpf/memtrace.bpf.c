@@ -260,15 +260,26 @@ static __always_inline bool from_libc(__u64 ip)
 	return (ip >= libc_lo && ip < libc_hi) || (ip >= alloc_lo && ip < alloc_hi);
 }
 
+// entry_ra is the caller's return address at a function's entry: on top of the stack on x86-64, in the link
+// register (x30) on arm64.
+static __always_inline __u64 entry_ra(struct pt_regs *ctx)
+{
+#if defined(__TARGET_ARCH_arm64)
+	return PT_REGS_RET(ctx);
+#else
+	__u64 ra = 0;
+	bpf_probe_read_user(&ra, sizeof(ra), (void *)PT_REGS_SP(ctx));
+	return ra;
+#endif
+}
+
 // mmap_entry returns 0 when the call's result is to be recorded at return, 1 to skip the return half.
 static __always_inline int mmap_entry(struct pt_regs *ctx, __u64 addr, __u64 len, __u64 prot, __u64 flags)
 {
 	if (!(flags & MAP_ANONYMOUS))
 		return 1;
 	if (prot == PROT_NONE) { // a reservation holds no memory; MAP_FIXED over recorded memory releases it
-		__u64 ra = 0;
-		bpf_probe_read_user(&ra, sizeof(ra), (void *)PT_REGS_SP(ctx));
-		if ((flags & MAP_FIXED) && !from_libc(ra))
+		if ((flags & MAP_FIXED) && !from_libc(entry_ra(ctx)))
 			emit(ctx, EV_MUNMAP, addr, len, false);
 		return 1;
 	}
@@ -325,11 +336,8 @@ int BPF_URETPROBE(mmap_r)
 SEC("uprobe.multi")
 int BPF_UPROBE(munmap_e, __u64 addr, __u64 len)
 {
-	__u64 ra = 0;
 	// Reported even while paused (like frees), so mappings recorded before the pause are released.
-	// At entry the return address is on top of the stack.
-	bpf_probe_read_user(&ra, sizeof(ra), (void *)PT_REGS_SP(ctx));
-	if (!from_libc(ra))
+	if (!from_libc(entry_ra(ctx)))
 		emit(ctx, EV_MUNMAP, addr, len, false);
 	return 0;
 }
@@ -337,11 +345,9 @@ int BPF_UPROBE(munmap_e, __u64 addr, __u64 len)
 SEC("uprobe.multi")
 int BPF_UPROBE(mprotect_e, __u64 addr, __u64 len, __u64 prot)
 {
-	__u64 ra = 0;
 	if (prot != PROT_NONE) // commits through mprotect are not seen
 		return 0;
-	bpf_probe_read_user(&ra, sizeof(ra), (void *)PT_REGS_SP(ctx));
-	if (!from_libc(ra)) // decommit (MariaDB 11.8+ buffer pool shrink): like munmap
+	if (!from_libc(entry_ra(ctx))) // decommit (MariaDB 11.8+ buffer pool shrink): like munmap
 		emit(ctx, EV_MUNMAP, addr, len, false);
 	return 0;
 }

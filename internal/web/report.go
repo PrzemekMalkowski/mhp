@@ -269,6 +269,11 @@ func filterText(f agg.Filter) string {
 	if f.Subsys != "" {
 		p = append(p, "area "+f.Subsys)
 	}
+	if f.Node == "-1" {
+		p = append(p, "not resident")
+	} else if f.Node != "" {
+		p = append(p, "NUMA node "+f.Node)
+	}
 	return strings.Join(p, ", ")
 }
 

@@ -21,12 +21,16 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("addr %s", s.addr)
-	st, h, err := s.poll()
+	s.warnings = s.allocWarnings()
+	st, h, ar, err := s.poll()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("total %d areas %v", st.Total, st.ByArea)
 	t.Logf("heap %+v", *h)
+	if ar != nil {
+		t.Logf("caches %+v", *ar.TC)
+	}
 	for tid, th := range st.Threads {
 		t.Logf("tid %d: %+v", tid, th)
 	}

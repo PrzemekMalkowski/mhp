@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -15,6 +16,9 @@ import (
 //
 //	sudo go test ./internal/inject -v
 func TestAttachDetach(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("-inject is implemented for amd64 only")
+	}
 	lib, _ := filepath.Abs("../../bin/libmhp.so")
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")

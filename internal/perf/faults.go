@@ -30,19 +30,20 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
 )
 
+// pageSize is the kernel's page: what one fault maps, and the unit of the perf ring buffer (16 or 64 KiB on some
+// arm64 kernels).
+var pageSize = os.Getpagesize()
+
 const (
-	pageSize = 4096
-	// x86_64 perf_regs order: AX BX CX DX SI DI BP SP IP ...
-	regBP, regSP, regIP = 6, 7, 8
-	regMask             = 1<<regBP | 1<<regSP | 1<<regIP
-	contextMax          = ^uint64(4095 - 1) // (u64)PERF_CONTEXT_MAX = -4095
-	stackDump           = 64                // bytes of user stack copied per sample; [sp] is the leaf's return address
-	sampleType          = unix.PERF_SAMPLE_IP | unix.PERF_SAMPLE_TID | unix.PERF_SAMPLE_ADDR |
+	// regMask (perfregs_*.go) selects three user registers, the second of them SP
+	contextMax = ^uint64(4095 - 1) // (u64)PERF_CONTEXT_MAX = -4095
+	stackDump  = 64                // bytes of user stack copied per sample; [sp] is the leaf's return address on x86-64
+	sampleType = unix.PERF_SAMPLE_IP | unix.PERF_SAMPLE_TID | unix.PERF_SAMPLE_ADDR |
 		unix.PERF_SAMPLE_CALLCHAIN | unix.PERF_SAMPLE_REGS_USER | unix.PERF_SAMPLE_STACK_USER
 )
 
 // Leaf functions written without a frame (glibc string/memory routines): the FP chain skips their caller,
-// so the return address is recovered from the top of the sampled user stack instead.
+// so the return address is recovered from the top of the sampled user stack (x86-64) or the link register (arm64).
 var LeafNoFP = regexp.MustCompile(`^_*(mem|str|stp|wmem|wcs|rawmem)[a-z]*(_[a-z0-9_]+)?$`)
 
 type FaultSource struct {
@@ -279,10 +280,11 @@ func (s *FaultSource) sample(b []byte, acc map[[2]any]*model.AllocDelta) {
 	}
 	p += int(nr) * 8
 	var sp uint64
+	var regs []byte
 	if len(b) >= p+8 && le.Uint64(b[p:]) != 0 { // regs abi
-		regs := b[p+8:]
-		if len(regs) >= 24 {
-			sp = le.Uint64(regs[8:]) // order follows the mask bits: BP, SP, IP
+		if len(b) >= p+8+24 {
+			regs = b[p+8 : p+8+24] // order follows the mask bits
+			sp = le.Uint64(regs[8:])
 		}
 		p += 8 + 24
 	} else {
@@ -294,6 +296,7 @@ func (s *FaultSource) sample(b []byte, acc map[[2]any]*model.AllocDelta) {
 			top = le.Uint64(b[p+8:])
 		}
 	}
+	top = leafRA(regs, top)
 	s.samples++
 
 	// leaf-first return addresses; the first entry is the sampled IP itself
@@ -317,7 +320,7 @@ func (s *FaultSource) sample(b []byte, acc map[[2]any]*model.AllocDelta) {
 		d = &model.AllocDelta{Stack: fr, TID: tid, Thread: s.comm(tid), Kind: model.KindFault}
 		acc[k] = d
 	}
-	d.Alloc += int64(s.Period * pageSize)
+	d.Alloc += int64(s.Period) * int64(pageSize)
 	d.N += int64(s.Period)
 }
 

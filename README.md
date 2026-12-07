@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/PrzemekMalkowski/mhp?include_prereleases&sort=semver)](https://github.com/PrzemekMalkowski/mhp/releases)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/PrzemekMalkowski/mhp?logo=go)](go.mod)
-[![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey?logo=linux&logoColor=white)](#quick-start)
+[![Platform](https://img.shields.io/badge/platform-Linux%20x86__64%20%7C%20arm64-lightgrey?logo=linux&logoColor=white)](#quick-start)
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](#mhp-multi-dimensional-heap-profiler)
 [![MySQL 8.0+](https://img.shields.io/badge/MySQL-8.0%2B-4479A1?logo=mysql&logoColor=white)](#quick-start)
 [![Percona Server](https://img.shields.io/badge/Percona%20Server-MySQL%20%7C%20MongoDB-E8492E)](#quick-start)
@@ -46,11 +46,14 @@ benchmark. Each recording is the whole mhp UI saved as one HTML file, which open
 
 ## Quick start
 
-Download the Linux x86_64 archive from [Releases](https://github.com/PrzemekMalkowski/mhp/releases) and keep `mhp`
+Download the Linux x86_64 or arm64 archive from [Releases](https://github.com/PrzemekMalkowski/mhp/releases) and keep `mhp`
 and `libmhp.so` side by side (libmhp needs glibc 2.34+: RHEL/Rocky 9, Debian 12, Ubuntu 22.04 and newer). Or build
-(Go 1.26+, a C compiler; clang and bpftool for the BPF part; the `zstd` tool for `go generate`):
+(Go 1.26+, a C compiler; clang and the libbpf headers (`libbpf-dev` or `libbpf-devel`) for the BPF part; the `zstd` tool for `go generate`):
 
     make -C bpf && go generate ./internal/offline && go build -o bin/mhp ./cmd/mhp && make -C shim    # -> bin/mhp, bin/libmhp.so
+
+It builds on x86_64 and arm64 (aarch64) Linux: `make -C bpf` compiles the BPF objects for both, and `go build` embeds
+the one for its architecture. `watch -inject` (and with it `-scan-heap`) is x86_64 only.
 
 `go generate` compiles the offline copy's WebAssembly part (`cmd/mhpwasm`, embedded in mhp); rerun it after changing
 `internal/web` or `internal/agg`.
@@ -225,11 +228,16 @@ explains the gap between "allocated" and RSS. The Overview's accounting panel sh
 - **jemalloc** (`mallctl` `stats.*`): allocated, active, metadata, resident, mapped and retained; "free, held by
   jemalloc" is resident minus allocated and metadata (unused space in active pages plus dirty pages). jemalloc counts
   each allocation at its size class, so its "allocated" is higher than mhp's traced bytes, which are the sizes
-  requested (about 15 % higher for a freshly started Percona Server 8.4).
+  requested (about 15 % higher for a freshly started Percona Server 8.4). Every 30 s (`-arenas`) libmhp also reads
+  the statistics **per arena**, shown in the **jemalloc arenas** panel (below).
 - **tcmalloc** (gperftools `MallocExtension` properties): allocated, heap size, free pages in the page heap (mapped,
   and returned to the OS), and free objects in the thread, central and transfer caches.
 
-#### glibc arenas: where the free memory sits
+#### Arenas: where the free memory sits
+The Overview's panel 07 shows the allocator's free memory where it sits: glibc's arenas, jemalloc's arenas, or
+MongoDB's tcmalloc caches per CPU.
+
+**glibc arenas.**
 glibc gives each thread one of up to 8 × CPUs arenas, and returns memory to the OS only from the top of an arena (and
 whole sub-heaps of the non-main ones). Free chunks below a live one stay in RSS until `malloc_trim()`. `mallinfo2`
 totals say how much is free; the arenas panel says **where**:
@@ -255,11 +263,36 @@ hand; the panel shows it live, and keeps it in offline copies.
 `malloc_info()` takes each arena's lock in turn and walks its bins, as `mallinfo2` does; it writes XML (about 3 KB per
 arena) into a 4 MiB area at the end of the libmhp ring, which stays unallocated until used. mhp stretches the interval
 to 200× what one call took. It runs on the target's next sampled allocation, so not while tracing is paused, and only
-over glibc malloc (not jemalloc or tcmalloc, and not with the eBPF tracer). Every reading is kept for the length of the timeline (`-retention`), in offline copies too: with a
+over glibc malloc or jemalloc (not gperftools tcmalloc under libmhp, and not with the eBPF tracer). Every reading is kept for the length of the timeline (`-retention`), in offline copies too: with a
 time range selected on the chart, the panel shows the reading taken at or before the end of the range, with the
 smaps read nearest to it; with none selected, the latest. "refresh now" asks for
 one at once, together with an smaps read so the resident figure is of the same moment; otherwise it comes from the
 last periodic smaps read, whose time the panel shows. At 97 arenas and 35 GiB, one call took 12.5 ms in the target.
+
+**jemalloc arenas** (`mhp run -malloc-lib jemalloc`, or `watch -inject` on a server that preloads jemalloc).
+jemalloc gives each thread an arena (4 × CPUs by default). Freed pages turn **dirty**: still in RSS, kept for reuse,
+and returned to the OS after `dirty_decay_ms` (10 s by default); then **muzzy** (released lazily with `MADV_FREE`)
+until `muzzy_decay_ms`. Decay runs when the arena is used again, or in jemalloc's background threads, so an arena that
+went quiet can keep its dirty pages. Per arena in use, from `mallctl` (`stats.arenas.<i>.*`): threads, allocated
+(small and large), active pages, free space inside them, dirty, muzzy, resident, mapped, retained, metadata, and the
+decay times. The strip shows one bar per arena, split into allocated and free but kept. libmhp writes them as text
+into the same area as `malloc_info`; with 7 arenas one reading took 0.23 ms in the target. It refreshes jemalloc's
+statistics first (`epoch`), as the 5 s totals do.
+
+**tcmalloc caches (MongoDB 8.0+).** Google's tcmalloc has no arenas. Freed objects go to a cache per CPU, then to
+transfer caches and central free lists shared by all, and whole spans to the page heap. Every 30 s mhp asks
+`serverStatus({tcmalloc: 2})` and shows:
+- what tcmalloc holds beyond what the server uses (`total_bytes_held`), split into per-CPU caches, thread caches,
+  transfer caches, central free lists, free page heap, metadata and the rest (size-class rounding);
+- each CPU's cache: bytes cached, capacity given to its size classes, fill against `maxPerCPUCacheSizeBytes`, and
+  overflows, underflows and reclaims per second; grouped by NUMA node, with a subtotal per node, on a machine with
+  several;
+- whether the per-CPU caches are on. MongoDB 8.0+ is built for them, but they stay off when glibc registers rseq
+  (glibc 2.35 and later, e.g. Ubuntu 24.04), and mongod falls back to a cache per thread. mongod only warns about it
+  at startup ("critical performance implications"; start it with `GLIBC_TUNABLES=glibc.pthread.rseq=0`). The panel
+  says so in red, with mongod's other allocator startup warnings (transparent huge pages), from `getLog`.
+
+mongod before 8.0 (gperftools tcmalloc) has no per-CPU section, so the panel stays hidden.
 
 ### 6. Symbols and source links
 Return addresses are turned into function names from the binary's symbols or, much better, the debug-symbol package
@@ -271,6 +304,45 @@ release tag, so they link to the submodule's entry, which names the pinned commi
 links. Binary tarballs ship stripped; the full (non-"minimal") tarball of the same release has the same build ids, so
 its `bin/mysqld` and `lib/plugin/*.so` can serve as debug files: place them as `.build-id/xx/yyyy.debug` under a
 directory given to `-debug-dir`.
+
+### 7. NUMA: which node the memory is on
+On a machine with more than one NUMA node (`-numa auto`, the default; `-numa on` forces it on a single node), the
+Overview has a **NUMA** panel. Each row is a node:
+- its CPUs;
+- its memory used and free;
+- the process's resident memory on it (`numa_maps`, read together with `smaps`, so as often and inside the same 1 %
+  budget);
+- the process's cgroup usage on it (`memory.numa_stat`);
+- the traced live memory on it (below);
+- how many threads last ran on it and their CPU use;
+- page allocations per second (`numastat`): local, remote (`other_node`: placed here for a task running elsewhere) and
+  misses.
+
+The panel also shows:
+- **Migrations**: in all and at its highest over the kept history (or the selected range), and now: what NUMA balancing moved for the process (its threads' `numa_pages_migrated`), for its cgroup and
+  for the machine (`/proc/vmstat`), with NUMA hinting faults and memory-tiering promotions and demotions.
+- **Memory per region class and node**, so you can see where the heap, glibc arenas, anonymous mappings (the InnoDB
+  buffer pool) and files sit.
+- **A hint when most of the process's memory is on one node** while much of its CPU time runs on others. Pages are
+  placed where they are first touched, so one thread filling the buffer pool at startup puts all of it on its own node.
+  `innodb_numa_interleave=ON` or `numactl --interleave=all` spreads it.
+
+The chart can be stacked by **NUMA node** (the process's resident memory per node over time). It then also draws the
+rate at which NUMA balancing moves the process's pages between nodes, with its own scale on the right.
+
+**Which code's memory is on which node** (with an allocation tracer: libmhp, eBPF or MongoDB's tcmalloc samples):
+- Every 10 s mhp asks the kernel which node holds a random page of each sampled live allocation, and random pages spread
+  over each traced mapping. It uses `move_pages(2)` with no target node, which moves nothing.
+- The result is in **Top live stacks**, which then spans the page and gets a column per node (and "not resident")
+  plus a bar; click a node's bytes to explore that node's memory. It is also a node filter in Explore (live bytes on
+  one node: flame graph, callers, exports).
+- With MongoDB, mhp asks about the page under each tcmalloc sample (its sampled span). The `[not sampled]` estimates
+  have no node.
+- Memory never touched (or swapped out) counts as "not resident".
+- Up to 262,144 pages are asked per pass (beyond that an even spread of the samples stands for all). On a 70 GiB
+  mysqld a pass took 50–180 ms. While its 64 GiB buffer pool was being populated it took 1.2–2.5 s, because the
+  populate holds the memory-map lock. No samples were lost.
+- Memory found by the heap scan at attach (`-scan-heap`) is not included.
 
 ## MongoDB
 
@@ -312,7 +384,8 @@ until they are freed. mongod's own heap profiler is built on that list. mhp read
 - **Cross-check** (instead of Performance Schema): `serverStatus` every 5 s. tcmalloc's allocated bytes (every
   allocation, not an instrumented subset), the WiredTiger cache (current, dirty, configured maximum), resident memory,
   and tcmalloc's free lists (page heap, central, transfer, per-thread and per-CPU caches, metadata) in the accounting
-  panel's allocator rows.
+  panel's allocator rows. Every 30 s also tcmalloc's caches per CPU, in the **tcmalloc caches** panel
+  ([Arenas](#arenas-where-the-free-memory-sits)), with a warning when the per-CPU caches are off.
 - **Sub-systems**: WiredTiger, split into eviction & reconciliation, checkpoint, history store, cache: pages,
   cache: updates & inserts, journal (log), transactions & snapshots, sessions & cursors, schema & data handles, and
   block manager & I/O. Then Query (plan cache, sort & group spill, aggregation, SBE, cursors, planning, classic
@@ -340,11 +413,17 @@ on). After 2 minutes, for each stack and each sub-system · area:
 - **Steady growth**: a straight line fitted to the recent half of the history. A suspect grew there by at least
   4 MiB (or 0.5 % of the traced total), and the line fits (R² ≥ 0.8). Something that levelled off, or comes and goes,
   does not qualify. The panel shows the rate (per hour, recent), the growth since attach and a sparkline.
+- **Or in step with the load**: a leak's rate over time bends when the load changes. It is a suspect too when it grew
+  as much and follows a server counter whose rate varied (R² ≥ 0.95 against the counter, and the changes match);
+  the row says "grows in step with ...".
 - **Caches are kept apart** (state "bounded", greyed): WiredTiger's cache content (stacks that read pages in,
   create pages, updates and inserts) is capped by the configured cache size, whichever stack brought it in, and
   InnoDB's buffer pool by `innodb_buffer_pool_size`. Other WiredTiger memory (sessions, cursors, strings) is judged
   like any other code. For MongoDB, the line above the table also shows `serverStatus`' tcmalloc allocated bytes minus
   the WiredTiger cache: a leak shows there too, with or without samples.
+- **One leak, one row**: stacks that differ only in allocator frames (`malloc`, `my_malloc`, `ut::`, InnoDB's
+  `mem_heap_*`, ...), or by one helper at the leaf that the same caller uses for part of the memory, are summed into
+  one row ("N stacks"). The row shows the stack holding the most, without its allocator frames.
 - **Freed**: the part of what the stack allocated since attach that was freed again. A leak frees about nothing.
 - **Age**: how old the stack's live sampled memory is (< 1 min, 1-10 min, 10-60 min, older). A leak keeps memory of
   every age alive, so its older share keeps growing; working memory is young. tcmalloc records each allocation's time,
@@ -353,15 +432,25 @@ on). After 2 minutes, for each stack and each sub-system · area:
   `connections.totalCreated`, `network.numRequests` and `bytesIn`, `opcounters.*`, `opcountersRepl.*`,
   `transactions.totalStarted`. MySQL / MariaDB: `Connections`, `Questions`, `Com_select` / `insert` / `update` /
   `delete` / `commit`, prepared statements, `Created_tmp_tables`, `Opened_tables`, `Opened_files`, `Aborted_clients`,
-  `Bytes_received`. When a counter's rate varied, the one whose changes follow the stack's changes comes first;
-  under an even load every steady counter fits about as well, and the panel says so ("even rate"): vary the load to
-  tell them apart. Counters that rose together (one command per connection) are one entry, joined by "=".
+  `Bytes_received`, and with Performance Schema the row operations on the 12 busiest user tables
+  (`table_io_waits_summary_by_table`: "rows updated in db.t", read, inserted, deleted), which name the table when the
+  memory is held per table handle. When a counter's rate varied, the one whose changes follow the stack's changes
+  comes first, and only counters that follow about as well are listed after it; under an even load every steady
+  counter fits about as well, and the panel says so ("even rate"): vary the load to tell them apart. Counters that
+  rose together (one command per connection) are one entry, joined by "="; counters whose changes fit exactly as
+  well as the first are marked "fits as well" (the load moved them together: the history cannot tell them apart).
+- **Performance Schema instruments** (MySQL / Percona Server): mhp also fits each memory instrument the server
+  reports (`memory_summary_global_by_event_name`) and lists the ones that grow steadily, e.g.
+  `memory/innodb/memory` for InnoDB's `mem_heap_*` heaps: the server's own accounting, independent of the samples.
 - **Freed** and **age** are shown, not required: a leak can free part of what it allocated,
   and a fresh attach has no old memory yet.
 - **Released, then growing again**: memory held per table handle or per connection grows while it stays open and is
   freed all at once when it closes (`ANALYZE TABLE`, `FLUSH TABLES`, a table cache eviction, a disconnect). After such
   a drop (at least the minimum growth and a quarter of what the stack held) the fit starts again from the drop, so the
   stack is a suspect once more a minute later. The row says "released N at T"; its freed share counts that release.
+  Whether RSS follows depends on the allocator: the Overview chart's **allocator free** line shows the freed memory
+  the allocator keeps (glibc often keeps it in its arenas; jemalloc returns it after its decay time, but by default
+  only while the server keeps allocating).
 
 Click a suspect to open its callers in Explore.
 
@@ -381,9 +470,10 @@ transaction here, i.e. 2.6 million per second at 9,400 tps.
 | **eBPF uprobes** (`watch` without libmhp) | **−67 % tps** in this VM (9,400 → 3,100) | ~96 MiB kernel memory | every malloc *and* free call traps into the kernel, ~2 µs each in this VM. Cost is per call, not per byte, so `-sample-bytes` does not reduce it. Bare metal is expected to be cheaper but is not measured yet. Use it for short sessions, or `-ebpf off` |
 | **BPF page-fault counting** | +0.6 µs per page fault (a fault itself costs ~1.2 µs) | ~42 MiB kernel memory | steady-state mysqld faults rarely (about 10/s here), so the cost is negligible. Server startup (~150k faults) is about 0.1 s slower |
 | perf page faults (fallback) | +0.65 µs per fault | 2 MiB per CPU | may lose samples in bursts |
-| libmhp per-arena detail (`malloc_info`) | 0.07 ms for 7 arenas; grows with arenas and free chunks | up to 4 MiB of `/dev/shm`, only as written | every 30 s, stretched to 200× its cost; `-arenas 0` turns it off |
+| NUMA (`-numa`, on with more than one node) | not measurable | – | per tick: a few small files per node, `/proc/vmstat` and the cgroup's `memory.numa_stat`; every 10 s: each thread's `sched` file, and the node of the traced pages (`move_pages`, at most 262,144 pages: 50–180 ms on a 70 GiB mysqld, 1.2–2.5 s during a buffer pool populate; on mhp's tracer thread, no samples lost); `numa_maps` walks the pages like `smaps` and is read with it |
+| libmhp per-arena detail (glibc `malloc_info`, jemalloc `mallctl`) | glibc 0.07 ms for 7 arenas, grows with arenas and free chunks; jemalloc 0.23 ms for 7 arenas in use | up to 4 MiB of `/dev/shm`, only as written | every 30 s, stretched to 200× its cost; `-arenas 0` turns it off |
 | Performance Schema / MariaDB poll | one set of queries every 5 s | – | `-pfs off` to disable, `-pfs-interval` |
-| MongoDB: tcmalloc sampling + mhp reading it | not measurable (+0.5 % in the run above, i.e. noise) | mongod: one 640-byte record per live sample (~1,500 for 400 MiB at 256 KiB) | mhp reads them every second: 0.4 ms for 1,500 samples. `serverStatus` and `$currentOp` every 5 s (1-3 ms each) |
+| MongoDB: tcmalloc sampling + mhp reading it | not measurable (+0.5 % in the run above, i.e. noise) | mongod: one 640-byte record per live sample (~1,500 for 400 MiB at 256 KiB) | mhp reads them every second: 0.4 ms for 1,500 samples. `serverStatus` and `$currentOp` every 5 s (1-3 ms each); every 30 s `serverStatus` asks for tcmalloc's caches per CPU too (about 3 ms with 16 CPUs) |
 | Peak copies | one offline snapshot per new RSS high: taking it is instant, finishing it (source lookups, writing) takes 1–30 s of one core in the background, more when many stacks are new | the snapshot, kept zstd-compressed (a few MB) | `-peak off` to disable |
 | mhp itself | 3–6 % of one CPU core | 80–100 MB RSS | grows with the number of distinct stacks |
 | mhp history (`-retention 10m`) | – | ~15 MB per 10 min at 300 sysbench tx/s | the per-second timeline records (~400/s × 56 bytes here; none while tracing is paused) plus the chart history (~2 KB per second). Capped at 1M records (`-timeline`, ~56 MB) whatever the retention |
@@ -522,7 +612,9 @@ mhp demo | mhp replay FILE
                           to be asked on the terminal
 -mongo-sampling=true|false  MongoDB: switch tcmalloc's sampling on at attach when it is off (setParameter
                           heapProfilingSampleIntervalBytes=-sample-bytes) and off again when mhp stops (default true)
--arenas 30s               glibc per-arena detail (libmhp over glibc); stretched to 200x its cost; 0 = off
+-numa auto|on|off         NUMA panel, chart by node and node of the traced memory per stack (auto: on with more than
+                          one NUMA node)
+-arenas 30s               per-arena detail (libmhp over glibc or jemalloc); stretched to 200x its cost; 0 = off
 -peak on|off              keep offline copies taken at the RSS high-water mark and near the cgroup limit
 -peak-dir DIR             also write them as HTML files there
 -peak-cgroup 90           percent of the cgroup memory limit that triggers a copy (0 = off)
@@ -591,6 +683,8 @@ offline exports.
     shows all. Remembered per view in the browser.
   - The legend shows the latest values; click a tick on the chart for that moment's values, or drag across it for
     their averages over the range (traced peak: its highest). Clearing the range returns to the latest.
+  - **Zoom**: ctrl-drag (or cmd-drag) across the chart to show just that span; zoom again inside it to go further.
+    Double-click the chart, or the × on the zoom chip, to go back to the time window.
 - **Engine areas**: InnoDB and RocksDB are split into what a DBA tunes or recognizes. InnoDB: buffer pool, adaptive
   hash index, redo log, doublewrite buffer, lock system, undo, purge, transactions & read views, MVCC old row
   versions, row reads, row writes, DDL & index builds, change buffer, full-text search, data dictionary cache,

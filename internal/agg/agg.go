@@ -113,6 +113,10 @@ type Agg struct {
 
 	leaks leakHist                                 // per-stack series since attach, for the leak report
 	ages  map[int][len(model.AgeBuckets) + 1]int64 // live sampled bytes by age, by stack (latest tracer report)
+
+	numa    *model.NUMAStats  // latest NUMA reading (procfs)
+	nodes   map[int]nodeBytes // live sampled bytes by NUMA node, by stack (latest tracer report)
+	nodeRep model.NodeReport  // that report without its stacks
 }
 
 // Stats reports the aggregator's own size, for /info.
@@ -205,6 +209,12 @@ func (a *Agg) Ingest(t model.Tick) {
 	}
 	if t.Ages != nil {
 		a.setAges(t.Ages)
+	}
+	if t.NUMA != nil {
+		a.numa = t.NUMA
+	}
+	if t.Nodes != nil {
+		a.setNodes(t.Nodes)
 	}
 	if t.Threads != nil {
 		seen := make(map[int]bool, len(t.Threads))
@@ -428,6 +438,12 @@ func (a *Agg) Snapshot(now time.Time) live.View {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Live > rows[j].Live })
 	v.Top = clip(rows)
+	if a.nodes != nil { // clip copied the rows
+		for i := range v.Top {
+			v.Top[i].Nodes = a.nodes[a.stackIDs[strings.Join(v.Top[i].Stack, "\x00")]].scaled(v.Top[i].Live)
+		}
+	}
+	v.NUMA = a.numaView()
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Growth > rows[j].Growth })
 	v.Growers = clip(rows)
 	if a.hasFaults {
@@ -578,8 +594,11 @@ func (a *Agg) prune() {
 
 // Filter selects entries for drill-down. Zero values match everything.
 type Filter struct {
-	TID    int
-	Role   string
+	TID  int
+	Role string
+	// Node: live memory on this NUMA node only ("0", "1", ...; "-1": not resident), each stack's live bytes
+	// scaled by its share on the node in the latest node report. Applies to the "live" metric.
+	Node   string
 	Subsys string // a sub-system ("InnoDB"), or one of its sub-areas ("InnoDB · buffer pool")
 	Metric string // heap: "live" (default), "growth", "alloc" (cumulative allocated); perf: "faults" (total), "faults_window";
 	// time range (From, To]: "range_alloc", "range_free", "range_net" (alloc - free), "range_faults"
@@ -856,6 +875,12 @@ func (a *Agg) Stacks(f Filter) []WeightedStack {
 			sum[k.sid] += e.allocCum
 		default:
 			sum[k.sid] += e.live
+		}
+	}
+	if f.Node != "" && kind == model.KindHeap && (f.Metric == "" || f.Metric == "live") {
+		node, _ := strconv.Atoi(f.Node)
+		for sid, n := range sum {
+			sum[sid] = a.nodes[sid].share(n, node)
 		}
 	}
 	out := make([]WeightedStack, 0, len(sum))

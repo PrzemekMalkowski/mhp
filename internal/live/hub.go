@@ -15,6 +15,8 @@ type StackRow struct {
 	Area      string   `json:"area,omitempty"` // with its sub-area: "InnoDB · buffer pool"
 	Live      int64    `json:"live"`
 	Growth    int64    `json:"growth"` // live-bytes change over the growth window
+	// Nodes: Live by NUMA node (-1: not resident), from the latest node report (NUMA on)
+	Nodes map[int]int64 `json:"nodes,omitempty"`
 }
 
 // ThreadRow is the pidstat-like per-thread line. Live/Growth/AllocRate attribute sampled
@@ -72,8 +74,24 @@ type View struct {
 	// in all and by sub-system
 	Before         int64            `json:"before,omitempty"`
 	BeforeBySubsys map[string]int64 `json:"before_by_subsys,omitempty"`
+	// NUMA: memory per node, local/remote allocations, migrations, and the node of the traced memory (NUMA on)
+	NUMA *NUMAView `json:"numa,omitempty"`
 	// Leaks: what has grown steadily since attach (the leak report; recomputed every few seconds)
 	Leaks *LeakReport `json:"leaks,omitempty"`
+}
+
+// NUMAView is the latest NUMA reading with where the process's threads run and where its traced live memory is.
+type NUMAView struct {
+	*model.NUMAStats
+	Threads map[int]int     `json:"threads"` // live threads by the node of the CPU they last ran on
+	CPU     map[int]float64 `json:"cpu"`     // their CPU use, % of one CPU
+	// Traced: the tracer's live samples by node (-1: not resident) in the latest node report (TracedT), which asked
+	// about TracedPages pages in TracedCostNs (Scaled: a spread of the samples stood for all)
+	Traced       map[int]int64 `json:"traced,omitempty"`
+	TracedT      int64         `json:"traced_t,omitempty"`
+	TracedCostNs int64         `json:"traced_cost_ns,omitempty"`
+	TracedPages  int           `json:"traced_pages,omitempty"`
+	TracedScaled bool          `json:"traced_scaled,omitempty"`
 }
 
 // LeakReport lists stacks and sub-systems whose live memory has grown steadily over the history kept since attach
@@ -164,6 +182,13 @@ func (v *View) slim() {
 	// Arenas stay: one reading per 30 s or more, for the arenas panel at a selected time (ArenasAt)
 	// Heap stays too: a few numbers, charted over time (the allocator's free memory next to RSS)
 	v.Threads, v.Top, v.Growers, v.Faulters, v.Tracers, v.PFS, v.Leaks = nil, nil, nil, nil, nil, nil, nil
+	if v.NUMA != nil { // the per-node numbers stay (charted over time); the region split goes
+		n := *v.NUMA
+		st := *n.NUMAStats
+		st.ProcRegions = nil
+		n.NUMAStats = &st
+		v.NUMA = &n
+	}
 }
 
 func NewHub(capacity int) *Hub {

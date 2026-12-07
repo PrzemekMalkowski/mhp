@@ -84,3 +84,24 @@ func TestParseMallocInfoReal(t *testing.T) {
 		t.Errorf("cut %v, %d arenas, free %d vs %d, size %d vs %d", cut, len(st.Arenas), st.Free, free, st.Size, size)
 	}
 }
+
+func TestParseJemalloc(t *testing.T) {
+	in := "jemalloc 65 4096\n" +
+		"0 1 654 7 0 15290368 2011136 11689984 8977664 1451312 921600 10000 0\n" +
+		"1 1 40030 30046 2 289128448 11812864 287727616 695184 30752 152993792 10000 0\n" +
+		"2 3 4\n" // cut line: skipped
+	st := ParseJemalloc([]byte(in))
+	if st == nil || st.Allocator != "jemalloc" || st.NArenas != 65 || len(st.Arenas) != 2 {
+		t.Fatalf("got %+v", st)
+	}
+	a := st.Arenas[1]
+	if a.N != 1 || a.Threads != 1 || a.Active != 40030*4096 || a.Dirty != 30046*4096 || a.Muzzy != 2*4096 || a.Large != 152993792 || a.DirtyDecayMs != 10000 {
+		t.Fatalf("arena 1: %+v", a)
+	}
+	if want := a.Active - a.Small - a.Large + a.Dirty + a.Muzzy; a.Free != want || a.Size != a.Small+a.Large+want {
+		t.Fatalf("free %d size %d", a.Free, a.Size)
+	}
+	if ParseJemalloc([]byte(sampleInfo)) != nil {
+		t.Fatal("malloc_info XML taken for jemalloc")
+	}
+}

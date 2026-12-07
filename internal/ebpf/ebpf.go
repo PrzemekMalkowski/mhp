@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"debug/elf"
-	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -30,15 +29,6 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
 	"github.com/PrzemekMalkowski/mhp/internal/track"
 )
-
-//go:embed memtrace.bpf.o
-var object []byte
-
-// legacyObject is the same tracer for kernels without session uprobes (before 6.13, e.g. RHEL 9): every
-// malloc-family call runs an entry and a return probe.
-//
-//go:embed memtrace_legacy.bpf.o
-var legacyObject []byte
 
 // sessionUprobes reports whether the kernel can attach session uprobes (BPF_TRACE_UPROBE_SESSION, Linux 6.13+).
 func sessionUprobes() bool {
@@ -130,6 +120,9 @@ func (s *Source) Open() error {
 		s.Alloc, allocOffs, allocPath = al.path, al.offs, al.path
 	}
 	s.MmapIn = path
+	if len(object) == 0 {
+		return errNoObject
+	}
 	obj := object
 	if s.Legacy = !sessionUprobes(); s.Legacy {
 		obj = legacyObject
@@ -284,6 +277,7 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 		}}
 		t.PeakRise, t.AreaRise = s.tr.TakePeak()
 		t.Ages = s.tr.AgesDue(t.T)
+		t.Nodes = s.tr.NodesDue(t.T)
 		select {
 		case out <- t:
 		case <-ctx.Done():
@@ -442,3 +436,5 @@ func attach(prog *ebpf.Program, path string, offsets []uint64, typ, flags uint32
 	}
 	return int(fd), nil
 }
+
+var errNoObject = errors.New("the eBPF tracer is built for x86-64 and arm64 only")

@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.3 (2026-12-08)
+
+### New
+- **NUMA** (`-numa auto|on|off`; auto turns it on when the machine has more than one node). The Overview gets a NUMA
+  panel. Each row is a node:
+  - memory used and free;
+  - the process's resident memory on it (`numa_maps`, read with `smaps`) and its cgroup's (`memory.numa_stat`);
+  - threads running on it and their CPU use;
+  - local, remote and missed page allocations per second.
+
+  The panel also shows NUMA balancing migrations for the process, its cgroup and the machine, with hinting faults and
+  tiering promotions and demotions. It shows what moved over the kept history or the selected range, its highest
+  rate, and the current rate. It has memory per region class and node, and a hint when most memory sits on one
+  node while the threads run on others. The chart can be stacked by NUMA node.
+- **Node of the traced memory per stack**: every 10 s mhp asks the kernel which node holds each sampled live allocation
+  (`move_pages` without moving anything). It works with libmhp, eBPF and MongoDB's tcmalloc samples. The result shows
+  in Top live stacks (a column per node and a bar; click a node's bytes to explore that node's memory) and as a node
+  filter in Explore. Offline copies keep it. When the process's own per-node numbers (`numa_maps`, read with `smaps`,
+  so less often on a big process) are more than 30 s older than the stacks' reading, the panel says so.
+- **Chart zoom**: ctrl-drag (cmd-drag) across the Overview chart to zoom into a span; double-click to zoom out.
+- **NUMA migrations on the chart**: stacked by NUMA node, the chart also shows the process's migration rate on a
+  second scale.
+- **jemalloc arenas**: with jemalloc under libmhp, panel 07 shows its arenas: threads, allocated (small and large),
+  free space in active pages, dirty and muzzy pages waiting for their decay, resident, mapped, retained and metadata,
+  and the decay times, every 30 s (`-arenas`), with the same strip, sorting and time selection as glibc's arenas.
+- **tcmalloc caches (MongoDB 8.0+)**: every 30 s `serverStatus({tcmalloc: 2})`. Panel 07 shows what tcmalloc holds
+  beyond what the server uses, split by where it sits (per-CPU, thread, transfer and central caches, page heap,
+  metadata, rounding), and each CPU's cache with its overflows, underflows and reclaims per second, grouped by NUMA
+  node. When the per-CPU caches are off (glibc's rseq, on Ubuntu 24.04 and other glibc 2.35+ systems), it says so in
+  red with the fix, `GLIBC_TUNABLES=glibc.pthread.rseq=0`, and lists mongod's allocator startup warnings.
+- **arm64 Linux**: mhp builds and runs on arm64 (aarch64), with release archives for it next to x86_64. `make -C bpf`
+  builds the BPF objects for both architectures; `watch -inject` (and `-scan-heap`) stays x86_64 only. Building
+  needs the libbpf headers (`libbpf-dev` / `libbpf-devel`), no longer bpftool.
+
+### Changed
+- Overview tables: a thin line between columns, headers of numeric columns aligned right with their values, and
+  tables only as wide as their content needs. NUMA nodes have their own, more distinct colours (blue, orange, green…).
+
 ## 0.2.2 (2026-12-02)
 
 Leak suspects, reworked after reviewing recordings of a real leak (PS-12266 / MySQL Bug #121976, a multi-valued
@@ -40,6 +78,8 @@ index UPDATE that keeps memory per table handle) on Percona Server 8.4.11, MySQL
 ### Documentation
 - Example recording: PS-12266 on Percona Server 8.4.11 recreated with a steeper leak (~1 GB/h), showing the table,
   the Performance Schema instrument and the allocator keeping the released memory.
+- All example recordings are rewrapped with the 0.2.2 page, so their headers name the server. The four older ones are
+  now zstd-compressed and 25–40% smaller.
 - README: Leak suspects section updated for the above.
 
 ## 0.2.1 (2026-12-01)

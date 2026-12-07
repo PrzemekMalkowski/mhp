@@ -38,13 +38,14 @@ import (
 	"github.com/PrzemekMalkowski/mhp/internal/shim"
 	"github.com/PrzemekMalkowski/mhp/internal/sim"
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
+	"github.com/PrzemekMalkowski/mhp/internal/track"
 	"github.com/PrzemekMalkowski/mhp/internal/web"
 
 	"golang.org/x/sys/unix"
 )
 
 // Version is mhp's version, shown by "mhp version", in the UI's Context tab and in reports.
-var Version = "0.2.2" // set from the git tag by release builds: -ldflags "-X main.Version=..."
+var Version = "0.2.3" // set from the git tag by release builds: -ldflags "-X main.Version=..."
 
 func usage() {
 	fmt.Fprint(os.Stderr, `mhp `+Version+`: Multi-dimensional Heap Profiler (MySQL, MariaDB, MongoDB)
@@ -71,7 +72,7 @@ usage: mhp <command> [flags]
 flags: -addr 127.0.0.1:8080  -allow-host NAME,..  -record FILE  -rules FILE  -growth 60  -interval 1s  -retention 10m  -timeline 1048576
        -shim auto|off (watch)  -lib PATH (run, watch -inject)  -sample-bytes N
        -ebpf auto|on|off      eBPF uprobe heap stacks when there is no libmhp ring (watch; root, uprobe_multi + BTF)
-       -arenas 30s (glibc per-arena malloc_info; 0 = off)  -peak on|off  -peak-dir DIR  -peak-cgroup 90
+       -arenas 30s (per-arena detail: glibc malloc_info, jemalloc mallctl; 0 = off)  -peak on|off  -peak-dir DIR  -peak-cgroup 90
        -faults auto|on|off  -fault-src auto|bpf|perf  -fault-period N (perf)
                             page-fault stacks (root; auto = when root; bpf counts in-kernel, perf samples)
 `)
@@ -122,7 +123,9 @@ func main() {
 	peakCgroup := fs.Int("peak-cgroup", 90, "take a copy when RSS reaches this percentage of the cgroup memory limit (0 = off)")
 	outFile := fs.String("o", "", "import: write the offline copy (HTML) to this file and exit, instead of serving the UI")
 	importRoot := fs.String("root", "", "import: read the profile's binaries under this directory (a copy of the server's filesystem)")
-	arenasFlag := fs.Duration("arenas", 30*time.Second, "glibc per-arena detail (malloc_info inside the target, libmhp): shortest interval; stretched to 200x what it costs; 0 = off")
+	numaMode := fs.String("numa", "auto", "NUMA view: memory per node, local/remote allocations, migrations, and the node of the traced\n"+
+		"live memory per stack: auto (on when the machine has more than one node) | on | off")
+	arenasFlag := fs.Duration("arenas", 30*time.Second, "per-arena detail inside the target (libmhp: glibc malloc_info, jemalloc mallctl): shortest interval; stretched to 200x what it costs; 0 = off")
 	debugDir := fs.String("debug-dir", "", "extra debug-symbol dirs (':'-separated, each holding .build-id/), searched before /usr/lib/debug")
 	var srcMaps []web.SourceMap
 	fs.Func("source-map", "PREFIX=URL: source links for files under PREFIX go to URL (repeatable), e.g. a submodule:\n"+
@@ -147,9 +150,14 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	numaOn := numaEnabled(*numaMode)
+	track.NUMAOn = numaOn
 	hub := live.NewHub(max(2, int(*retention / *interval)))
 	info := map[string]any{"cmd": cmd, "since": time.Now().Format("2006-01-02 15:04:05"), "retention_s": int(retention.Seconds()),
 		"history_views": max(2, int(*retention / *interval))}
+	if numaOn {
+		info["numa"] = true
+	}
 	srv := &web.Server{Hub: hub}
 	srv.Info = func() any {
 		out := map[string]any{}
@@ -207,6 +215,7 @@ func main() {
 		a := newAgg(flavor)
 		sy := sym.New(*pid)
 		pf := procfs.New(*pid, *interval, *smaps)
+		pf.NUMA = numaOn
 		info["smaps"] = smapsInfo(pf)
 		srcs := []model.Source{pf}
 		var server []model.Source // the server's own accounting, for the cross-check
@@ -313,6 +322,7 @@ func main() {
 		cpid := child.Process.Pid
 		sy := sym.New(cpid)
 		pf := procfs.New(cpid, *interval, *smaps)
+		pf.NUMA = numaOn
 		info["smaps"] = smapsInfo(pf)
 		srcs := []model.Source{pf}
 		var server []model.Source
@@ -430,6 +440,20 @@ var childExited chan struct{}
 
 // atExit runs after the UI server stopped (watch -inject: undo the injection).
 var atExit []func()
+
+// numaEnabled resolves -numa: auto is on when the machine has more than one NUMA node.
+func numaEnabled(mode string) bool {
+	switch mode {
+	case "on":
+		return true
+	case "off":
+		return false
+	case "auto", "":
+		return len(procfs.NUMANodes()) > 1
+	}
+	log.Fatalf("-numa %q: give auto, on or off", mode)
+	return false
+}
 
 // arenasWithSmaps makes an asked-for malloc_info reading (refresh button, peak copy) come with an smaps read, so
 // the arenas' resident size is as of the same moment: after a malloc_trim, free chunks stay in malloc_info's free

@@ -130,7 +130,7 @@ static uintptr_t hex(const char **s)
  * we run inside malloc, so no stdio, no malloc, no libc locks (pthread_getattr_np deadlocks here). */
 static void stack_bounds(uintptr_t sp)
 {
-	int fd = (int)syscall(SYS_open, "/proc/self/maps", O_RDONLY | O_CLOEXEC);
+	int fd = (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/maps", O_RDONLY | O_CLOEXEC); /* arm64 has no SYS_open */
 	if (fd < 0)
 		return;
 	char buf[4096 + 128];
@@ -315,9 +315,70 @@ static void maybe_stats(void)
 	atomic_store_explicit((_Atomic uint64_t *)&H->stats_seq, req, memory_order_release);
 }
 
-/* Answer a pending per-arena request (glibc only): malloc_info() writes its XML into the aux area through a
- * memory stream. It takes each arena's lock in turn and walks its bins, like mallinfo2. The FILE itself comes
- * from malloc, which passes through (t_in is set). */
+/* jemalloc's per-arena statistics as text in the aux area: a header line "jemalloc NARENAS PAGE", then one line per
+ * initialized arena with threads or pages: "I NTHREADS PACTIVE PDIRTY PMUZZY MAPPED RETAINED RESIDENT BASE SMALL
+ * LARGE DIRTY_DECAY_MS MUZZY_DECAY_MS". "epoch" refreshes the statistics first (it merges them under the arenas'
+ * locks). The names are built with snprintf, which does not allocate. */
+static size_t je_arenas(char *out, size_t cap)
+{
+	uint64_t epoch = 1;
+	size_t sz = sizeof epoch;
+	je_mallctl("epoch", &epoch, &sz, &epoch, sz);
+	unsigned narenas = 0;
+	size_t page = 0;
+	sz = sizeof narenas;
+	if (je_mallctl("arenas.narenas", &narenas, &sz, NULL, 0) != 0)
+		return 0;
+	sz = sizeof page;
+	je_mallctl("arenas.page", &page, &sz, NULL, 0);
+	size_t len = 0;
+	int n = snprintf(out, cap, "jemalloc %u %zu\n", narenas, page);
+	if (n < 0 || (size_t)n >= cap)
+		return 0;
+	len = n;
+	char name[96];
+#define JE_Z(fmt, v)                                                                    \
+	do {                                                                              \
+		size_t z_ = sizeof(v);                                                    \
+		snprintf(name, sizeof name, fmt, i);                                      \
+		if (je_mallctl(name, &(v), &z_, NULL, 0) != 0)                            \
+			memset(&(v), 0, sizeof(v));                                       \
+	} while (0)
+	for (unsigned i = 0; i < narenas; i++) {
+		_Bool init = 0;
+		unsigned threads = 0;
+		size_t pactive = 0, pdirty = 0, pmuzzy = 0, mapped = 0, retained = 0, resident = 0, base = 0, small = 0, large = 0;
+		ssize_t ddecay = 0, mdecay = 0;
+		JE_Z("arena.%u.initialized", init);
+		if (!init)
+			continue;
+		JE_Z("stats.arenas.%u.nthreads", threads);
+		JE_Z("stats.arenas.%u.pactive", pactive);
+		JE_Z("stats.arenas.%u.pdirty", pdirty);
+		JE_Z("stats.arenas.%u.pmuzzy", pmuzzy);
+		if (!threads && !pactive && !pdirty && !pmuzzy)
+			continue;
+		JE_Z("stats.arenas.%u.mapped", mapped);
+		JE_Z("stats.arenas.%u.retained", retained);
+		JE_Z("stats.arenas.%u.resident", resident);
+		JE_Z("stats.arenas.%u.base", base);
+		JE_Z("stats.arenas.%u.small.allocated", small);
+		JE_Z("stats.arenas.%u.large.allocated", large);
+		JE_Z("arena.%u.dirty_decay_ms", ddecay);
+		JE_Z("arena.%u.muzzy_decay_ms", mdecay);
+		n = snprintf(out + len, cap - len, "%u %u %zu %zu %zu %zu %zu %zu %zu %zu %zu %zd %zd\n", i, threads, pactive, pdirty, pmuzzy,
+			     mapped, retained, resident, base, small, large, ddecay, mdecay);
+		if (n < 0 || (size_t)n >= cap - len)
+			break; /* cut: the lines so far are complete */
+		len += n;
+	}
+#undef JE_Z
+	return len;
+}
+
+/* Answer a pending per-arena request. glibc: malloc_info() writes its XML into the aux area through a memory
+ * stream. It takes each arena's lock in turn and walks its bins, like mallinfo2. The FILE itself comes from
+ * malloc, which passes through (t_in is set). jemalloc: je_arenas. */
 static void maybe_arenas(void)
 {
 	_Atomic uint64_t *claim = (_Atomic uint64_t *)&H->arenas_claim;
@@ -340,7 +401,8 @@ static void maybe_arenas(void)
 			if (len >= H->aux_cap)
 				len = H->aux_cap - 1;
 		}
-	}
+	} else if (alloc_kind == ALLOC_JEMALLOC && H->aux_cap)
+		len = je_arenas((char *)H + H->aux_off, H->aux_cap);
 	clock_gettime(CLOCK_MONOTONIC, &b);
 	H->arenas_len = len;
 	H->arenas_ns = (uint64_t)(b.tv_sec - a.tv_sec) * 1000000000ULL + (uint64_t)(b.tv_nsec - a.tv_nsec);
@@ -1071,13 +1133,14 @@ static struct hook *hook_of(const char *name)
  * PT_GNU_RELRO range were protected, so those get made writable for the store and read-only again. */
 static int put(uintptr_t *slot, uintptr_t v, uintptr_t rlo, uintptr_t rhi)
 {
-	uintptr_t pg = (uintptr_t)slot & ~(uintptr_t)4095;
+	uintptr_t psz = (uintptr_t)sysconf(_SC_PAGESIZE); /* 16 or 64 KiB on some arm64 kernels */
+	uintptr_t pg = (uintptr_t)slot & ~(psz - 1);
 	int ro = (uintptr_t)slot >= rlo && (uintptr_t)slot < rhi;
-	if (ro && syscall(SYS_mprotect, pg, 4096, PROT_READ | PROT_WRITE) != 0)
+	if (ro && syscall(SYS_mprotect, pg, psz, PROT_READ | PROT_WRITE) != 0)
 		return 0;
 	atomic_store_explicit((_Atomic uintptr_t *)slot, v, memory_order_release);
 	if (ro)
-		syscall(SYS_mprotect, pg, 4096, PROT_READ);
+		syscall(SYS_mprotect, pg, psz, PROT_READ);
 	return 1;
 }
 
@@ -1097,8 +1160,8 @@ static int patch_obj(struct dl_phdr_info *info, size_t sz, void *arg)
 		if (ph->p_type == PT_DYNAMIC)
 			dyn = (const ElfW(Dyn) *)(base + ph->p_vaddr);
 		else if (ph->p_type == PT_GNU_RELRO) {
-			rlo = (base + ph->p_vaddr) & ~(uintptr_t)4095;
-			rhi = (base + ph->p_vaddr + ph->p_memsz) & ~(uintptr_t)4095;
+			rlo = (base + ph->p_vaddr) & ~((uintptr_t)sysconf(_SC_PAGESIZE) - 1);
+			rhi = (base + ph->p_vaddr + ph->p_memsz) & ~((uintptr_t)sysconf(_SC_PAGESIZE) - 1);
 		} else if (ph->p_type == PT_LOAD) {
 			if (base + ph->p_vaddr < lo)
 				lo = base + ph->p_vaddr;

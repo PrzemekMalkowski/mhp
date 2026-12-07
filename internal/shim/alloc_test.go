@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -216,6 +217,9 @@ func TestPreload(t *testing.T) {
 // TestInject starts the target on each allocator without libmhp, injects it (root needed), and checks what the
 // target allocates afterwards; then undoes the injection.
 func TestInject(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("-inject is implemented for amd64 only")
+	}
 	lib, _ := filepath.Abs("../../bin/libmhp.so")
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")

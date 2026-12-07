@@ -27,7 +27,9 @@ type live struct {
 	key    string // stack key
 	tid    int
 	weight int64
-	at     int64 // allocated, unix s
+	at     int64  // allocated, unix s
+	addr   uint64 // where the memory is, when the event's ptr is not an address (tcmalloc's sample handle); 0: ptr
+	size   uint64 // bytes asked for
 }
 
 type region struct {
@@ -47,6 +49,9 @@ type Tracker struct {
 	// At, when set, is the allocation time of the events applied next (tcmalloc records it); else the time they
 	// are read is used.
 	At time.Time
+	// Addr, when set, is where the memory of the alloc events applied next is (tcmalloc's sampled span), for tracers
+	// whose ptr is a handle rather than an address. The NUMA node report asks about this page.
+	Addr uint64
 
 	ptrs    map[uint64]live
 	regions map[uint64]*region
@@ -57,12 +62,18 @@ type Tracker struct {
 	areas         map[string]*areaRun
 	areaOf        map[string]*areaRun // stack key -> its area's counters
 	lastAges      time.Time
+	// NUMA: report the node of the live samples every NodeEvery (NodesDue)
+	NUMA      bool
+	lastNodes time.Time
 }
 
 type areaRun struct{ cur, base, hi int64 }
 
+// NUMAOn is the NUMA setting of new trackers (mhp -numa).
+var NUMAOn bool
+
 func New(pid int, sy *sym.Symbolizer) *Tracker {
-	return &Tracker{PID: pid, Sym: sy, ptrs: map[uint64]live{}, regions: map[uint64]*region{},
+	return &Tracker{PID: pid, Sym: sy, NUMA: NUMAOn, ptrs: map[uint64]live{}, regions: map[uint64]*region{},
 		stacks: map[string][]string{}, comms: map[int]string{}, areas: map[string]*areaRun{}, areaOf: map[string]*areaRun{}}
 }
 
@@ -183,7 +194,7 @@ func (t *Tracker) Event(b []byte, acc Acc) {
 		if old, ok := t.ptrs[ptr]; ok { // missed free (e.g. table probe limit): retire the old one
 			t.add(acc, old.key, old.tid, 0, old.weight, 0)
 		}
-		t.ptrs[ptr] = live{key: key, tid: tid, weight: weight, at: at}
+		t.ptrs[ptr] = live{key: key, tid: tid, weight: weight, at: at, addr: t.Addr, size: size}
 		t.add(acc, key, tid, weight, 0, int64(size))
 	case EvFree:
 		if l, ok := t.ptrs[ptr]; ok {

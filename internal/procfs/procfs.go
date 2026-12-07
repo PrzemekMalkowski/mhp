@@ -27,6 +27,9 @@ type Source struct {
 	thp           int64        // AnonHugePages summed over the last smaps read
 	arena         ArenaMaps    // glibc arena mappings in the last smaps read
 	smapsSoon     atomic.Bool  // read smaps on the next tick, whatever the interval
+	// NUMA: also read per-node memory and NUMA counters every tick, and numa_maps with smaps (see numa.go)
+	NUMA bool
+	numa numaState
 }
 
 // ArenaMaps is what smaps says about glibc malloc's arenas: the main arena's [heap] (brk) and the other arenas'
@@ -69,10 +72,16 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 					p.ArenaMapped, p.ArenaRSS, p.ArenaHeaps, p.ArenaT = s.arena.Mapped, s.arena.RSS, s.arena.Heaps, s.arena.T.UnixMilli()
 				}
 			}
+			if s.NUMA {
+				s.readNUMAMaps()
+			}
 			lastSmaps = time.Now()
 			s.smapsCost.Store(int64(lastSmaps.Sub(start)))
 		}
 		t.Proc = p
+		if s.NUMA {
+			t.NUMA = s.readNUMA(t.T)
+		}
 		select {
 		case out <- t:
 		case <-ctx.Done():
@@ -371,6 +380,9 @@ func parseTaskStat(tid int, str string) (model.ThreadStat, bool) {
 	ut, _ := strconv.ParseUint(f[11], 10, 64)
 	st, _ := strconv.ParseUint(f[12], 10, 64)
 	ts.CPU = ut + st
+	if len(f) > 36 {
+		ts.Processor, _ = strconv.Atoi(f[36])
+	}
 	return ts, true
 }
 

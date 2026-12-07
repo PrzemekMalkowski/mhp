@@ -204,17 +204,18 @@ func (s *Source) Open(wait time.Duration) error {
 	return nil
 }
 
-// SetEnabled pauses or resumes sampling inside the target (near-zero cost when off). Frees of pointers sampled
-// earlier keep being reported while paused, so live bytes stay right across a pause.
-// RequestArenas asks the target for a fresh malloc_info() at the next poll (glibc; the target answers on its
-// next sampled allocation, so not while tracing is paused).
+// RequestArenas asks the target for fresh per-arena detail at the next poll (glibc malloc_info, jemalloc
+// mallctl; the target answers on its next sampled allocation, so not while tracing is paused).
 func (s *Source) RequestArenas() { s.arenasNow.Store(true) }
 
-// HasArenas tells whether this ring can carry malloc_info() (glibc underneath libmhp).
+// HasArenas tells whether this ring can carry per-arena detail (glibc or jemalloc underneath libmhp).
 func (s *Source) HasArenas() bool {
-	return s.ArenasEvery > 0 && *s.u64(offAuxCap) > 0 && atomic.LoadUint32(s.u32(offAllocKind)) == allocGlibc
+	k := atomic.LoadUint32(s.u32(offAllocKind))
+	return s.ArenasEvery > 0 && *s.u64(offAuxCap) > 0 && (k == allocGlibc || k == allocJemalloc)
 }
 
+// SetEnabled pauses or resumes sampling inside the target (near-zero cost when off). Frees of pointers sampled
+// earlier keep being reported while paused, so live bytes stay right across a pause.
 func (s *Source) SetEnabled(on bool) {
 	v := uint32(0)
 	if on {
@@ -271,6 +272,7 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 		t.Allocs = acc.Deltas()
 		t.PeakRise, t.AreaRise = s.tr.TakePeak()
 		t.Ages = s.tr.AgesDue(t.T)
+		t.Nodes = s.tr.NodesDue(t.T)
 		if s.StatsEvery > 0 {
 			if seq := atomic.LoadUint64(s.u64(offStatSeq)); seq != seenSeq {
 				seenSeq = seq
@@ -288,7 +290,11 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 				arCost = time.Duration(*s.u64(offArNs))
 				if n := *s.u64(offArLen); n > 0 {
 					off := *s.u64(offAuxOff)
-					st, _ := ParseMallocInfo(s.mem[off : off+n])
+					b := s.mem[off : off+n]
+					st := ParseJemalloc(b)
+					if st == nil {
+						st, _ = ParseMallocInfo(b)
+					}
 					st.T, st.CostNs = time.Now().UnixMilli(), int64(arCost)
 					t.Arenas = st
 				}

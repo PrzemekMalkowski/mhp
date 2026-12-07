@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/PrzemekMalkowski/mhp/internal/model"
 )
@@ -139,4 +140,40 @@ func ParseMallocInfo(b []byte) (st *model.ArenaStats, truncated bool) {
 	}
 	st.Truncated = truncated
 	return st, truncated
+}
+
+// ParseJemalloc reads libmhp's jemalloc per-arena text: "jemalloc NARENAS PAGE", then per arena "I NTHREADS
+// PACTIVE PDIRTY PMUZZY MAPPED RETAINED RESIDENT BASE SMALL LARGE DIRTY_DECAY_MS MUZZY_DECAY_MS" (pages for the
+// P fields, bytes for the rest). nil when b is not that text.
+func ParseJemalloc(b []byte) *model.ArenaStats {
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	h := strings.Fields(lines[0])
+	if len(h) != 3 || h[0] != "jemalloc" {
+		return nil
+	}
+	narenas, _ := strconv.Atoi(h[1])
+	page, _ := strconv.ParseInt(h[2], 10, 64)
+	if page <= 0 {
+		page = 4096
+	}
+	st := &model.ArenaStats{Allocator: "jemalloc", NArenas: narenas, Arenas: []model.Arena{}}
+	for _, l := range lines[1:] {
+		f := strings.Fields(l)
+		if len(f) != 13 {
+			continue
+		}
+		v := make([]int64, len(f))
+		for i, x := range f {
+			v[i], _ = strconv.ParseInt(x, 10, 64)
+		}
+		a := model.Arena{N: int(v[0]), Threads: int(v[1]), Active: v[2] * page, Dirty: v[3] * page, Muzzy: v[4] * page,
+			Mapped: v[5], Retained: v[6], Resident: v[7], Base: v[8], Small: v[9], Large: v[10], DirtyDecayMs: v[11], MuzzyDecayMs: v[12]}
+		// the glibc-style totals, for code that only reads those: size = what the arena holds, free = what it keeps
+		a.Free = max(0, a.Active-a.Small-a.Large) + a.Dirty + a.Muzzy
+		a.Size = a.Small + a.Large + a.Free
+		st.Size += a.Size
+		st.Free += a.Free
+		st.Arenas = append(st.Arenas, a)
+	}
+	return st
 }

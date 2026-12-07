@@ -3,15 +3,16 @@
 #
 # mhp is pure Go (CGO off); the BPF objects and the offline copy's WebAssembly are committed and embedded, so
 # rerun `make -C bpf` / `go generate ./internal/offline` and commit before tagging when their sources changed.
-# libmhp.so is C, built by the hook below with the host's cc: build on the oldest glibc you want to support
-# (it needs glibc 2.34+ symbols, e.g. RHEL/Rocky 9, Debian 12, Ubuntu 22.04).
+# libmhp.so is C, built by the hook below for both architectures on an x86_64 host (arm64 with gcc-aarch64-linux-gnu):
+# build on the oldest glibc you want to support (it needs glibc 2.34+ symbols, e.g. RHEL/Rocky 9, Debian 12,
+# Ubuntu 22.04).
 version: 2
 project_name: mhp
 
 before:
   hooks:
     - go mod verify
-    - make -C shim
+    - make -C shim release
 
 builds:
   - id: mhp
@@ -19,7 +20,7 @@ builds:
     binary: mhp
     env: [CGO_ENABLED=0]
     goos: [linux]
-    goarch: [amd64]
+    goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w -X main.Version={{ .Version }}"]
 
@@ -32,7 +33,7 @@ archives:
     files:
       - README.md
       - LICENSE
-      - src: bin/libmhp.so
+      - src: "bin/{{ .Arch }}/libmhp.so"
         dst: .
         strip_parent: true
 
