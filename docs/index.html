@@ -50,6 +50,18 @@ footer a,.lead a{color:var(--acc)}
  <button class="theme" id="theme"></button>
 </header>
 
+<h2>How it works</h2>
+<p class="lead">Where each number in mhp comes from, in one diagram.</p>
+<div class="grid">
+ <a class="card" href="how-it-works.html">
+  <h3>How mhp collects memory profiling data</h3>
+  <p>libmhp samples allocations inside mysqld and hands them to mhp through a shared-memory ring; eBPF, page-fault
+  counting and <code>/proc</code> fill in from the kernel; for MongoDB, mhp reads tcmalloc's own samples. mhp then names
+  every stack, maps it to a sub-system and serves the UI.</p>
+  <div class="meta"><span>libmhp</span><span>eBPF</span><span>/proc</span><span>MongoDB</span><span class="hl">architecture</span></div>
+ </a>
+</div>
+
 <h2>Offline copies</h2>
 <p class="lead">Each one is the whole mhp UI with everything it kept, in one file: select time ranges on the chart,
 explore flame graphs, callers and call trees, check the allocator's arenas and caches, or export reports. It runs mhp's own code as
