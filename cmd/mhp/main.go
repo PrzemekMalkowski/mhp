@@ -45,7 +45,7 @@ import (
 )
 
 // Version is mhp's version, shown by "mhp version", in the UI's Context tab and in reports.
-var Version = "0.2.3" // set from the git tag by release builds: -ldflags "-X main.Version=..."
+var Version = "0.2.4" // set from the git tag by release builds: -ldflags "-X main.Version=..."
 
 func usage() {
 	fmt.Fprint(os.Stderr, `mhp `+Version+`: Multi-dimensional Heap Profiler (MySQL, MariaDB, MongoDB)
@@ -379,7 +379,8 @@ func main() {
 		usage()
 	}
 
-	hs := &http.Server{Addr: *addr, Handler: guard(nethttp.Handler(srv.Handler()), strings.Split(*allowHost, ","))}
+	hs := &http.Server{Addr: *addr, Handler: guard(nethttp.Handler(srv.Handler()), strings.Split(*allowHost, ",")),
+		ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); hs.Close() }()
 	log.Printf("mhp %s: UI on http://%s", cmd, *addr)
 	if err := hs.Serve(ln); err != nil && ctx.Err() == nil {

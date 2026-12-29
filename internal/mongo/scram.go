@@ -58,7 +58,7 @@ func (c *Client) Authenticate(authDB, user, password string) error {
 		return fmt.Errorf("invalid salt: %w", err)
 	}
 	iters, err := strconv.Atoi(attrs["i"])
-	if err != nil || iters < 1 {
+	if err != nil || iters < 4096 || iters > 10_000_000 { // RFC 7677's least; a few seconds of CPU at most
 		return fmt.Errorf("invalid iteration count %q", attrs["i"])
 	}
 

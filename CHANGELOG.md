@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.4 (2026-12-29)
+
+### Changed
+- **Offline copies** of long recordings are up to 5 times smaller (4 hours with 8.4M timeline records: 57.6 -> 11.2 MB;
+  an hour with 2.2M: 18.2 -> 5.3 MB; short ones 20-45 %), and the big ones open faster. The timeline and the view history are now stored by
+  column before the zstd compression. Copies made with earlier versions still open as before.
+
+### Fixed
+- With jemalloc preloaded under libmhp, over-aligned C++ allocations (`operator new` with an alignment) were counted
+  twice, because jemalloc's operator calls `aligned_alloc`, which libmhp samples too. Allocated bytes and rates were too high for
+  those stacks; live memory was right.
+
+### Security
+- libmhp no longer writes through a link or a foreign file planted at its ring's path (`/dev/shm/mhp.PID`). A local
+  user who guessed the pid could have had a mysqld started as root overwrite another file, where the kernel's
+  `fs.protected_symlinks` is off. Peak copies in `-peak-dir` are created as new files for the same reason.
+- mhp checks the sizes in the ring's header and in MongoDB replies, and refuses SCRAM iteration counts outside
+  4096-10,000,000: a damaged or hostile one could crash or stall mhp.
+- `github.com/klauspost/compress` 1.20.5 (GO-2026-6865: a panic while compressing, reachable when writing an offline copy).
+- The UI cannot be framed by other sites, and sends `X-Content-Type-Options: nosniff`.
+
 ## 0.2.3 (2026-12-08)
 
 ### New

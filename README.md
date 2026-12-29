@@ -759,8 +759,9 @@ offline exports.
   because it runs mhp's own query and report code, compiled to WebAssembly, on the embedded data.
   - It covers what mhp kept: `-retention` (10 minutes by default) and `-timeline` records. Raise them before the
     run you want to keep.
-  - Size: about 2.5 MB of fixed code plus the compressed data (zstd; about a third of what gzip -1 gave). 5 minutes of sysbench at 880 tx/s with audit logging
-    (306 ticks, 172k timeline records, 5k stacks) gave a 6.2 MB file; 1M timeline records come to roughly 15 MB.
+  - Size: about 2.5 MB of fixed code plus the compressed data (stored by column, then zstd). 10 minutes with 162k
+    timeline records and 10k stacks gave a 3.1 MB file, 1 hour with 2.2M records 5.3 MB, 4 hours with 8.4M records
+    11 MB.
   - Making the copy takes a few seconds, mostly resolving source locations (at most 20 s; the rest go without).
   - Scripted: `curl -o copy.html http://host:8080/offline.html`.
   - Needs a current browser (WebAssembly).

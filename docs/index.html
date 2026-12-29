@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mhp example recordings</title>
-<meta name="description" content="Example recordings of mhp, the live memory profiler for MySQL, Percona Server, MariaDB and MongoDB: offline copies that open in the browser.">
+<title>mhp examples &amp; docs</title>
+<meta name="description" content="mhp, the live memory profiler for MySQL, Percona Server, MariaDB and MongoDB: example recordings that open in the browser, how it works, and what it costs.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Antonio:wght@500;700&family=Azeret+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -18,15 +18,27 @@
  --bg:#05090c;--panel:#0b1217;--line:rgba(138,214,199,.14);--fg:#e6f2ef;--ink2:#a9bfba;--mut:#7f9692;
  --acc:#6fe3be;--warm:#ffa847;--chip:rgba(111,227,190,.08)}
 *{box-sizing:border-box}
+html{scrollbar-gutter:stable} /* tabs of different heights do not shift the page */
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 var(--mono)}
 .wrap{max-width:980px;margin:0 auto;padding:40px max(16px,env(safe-area-inset-left)) 64px max(16px,env(safe-area-inset-right))}
 header{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:18px}
 h1{font:700 44px/1 var(--disp);letter-spacing:.02em;margin:0;text-transform:uppercase}
 h1 span{color:var(--acc)}
-.tag{color:var(--ink2);flex:1 1 300px;min-width:0}
+.tag{color:var(--ink2);flex:1 1 220px;min-width:0}
 button.theme{font:500 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--ink2);background:transparent;
  border:1px solid var(--line);border-radius:4px;padding:5px 10px;cursor:pointer}
 h2{font:500 22px/1.2 var(--disp);letter-spacing:.06em;text-transform:uppercase;margin:40px 0 6px}
+.tabs{display:flex;flex-wrap:wrap;gap:0 6px;border-bottom:1px solid var(--line);margin-top:18px}
+.tabs a{font:500 18px/1.2 var(--disp);letter-spacing:.06em;text-transform:uppercase;text-decoration:none;color:var(--ink2);
+ padding:10px 14px;border-bottom:3px solid transparent;margin-bottom:-1px}
+.tabs a:hover{color:var(--fg)}
+.tabs a[aria-selected="true"]{color:var(--acc);border-bottom-color:var(--acc)}
+.tabs a:focus-visible,a.card:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tabs span{font:500 11px var(--mono);letter-spacing:0;background:var(--chip);border-radius:3px;padding:2px 6px;vertical-align:2px}
+section{scroll-margin-top:100vh} /* a link to a tab opens the page at its top */
+section[hidden]{display:none}
+.tabbed h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} /* the tab names it */
+.tabbed section{padding-top:22px}
 p.lead{color:var(--ink2);margin:0 0 14px;max-width:72ch}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
 a.card{display:block;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 18px;
@@ -45,27 +57,22 @@ footer a,.lead a{color:var(--acc)}
 <body>
 <div class="wrap">
 <header>
- <h1><span>mhp</span> recordings</h1>
- <div class="tag">Example recordings of mhp, the live memory profiler for MySQL, Percona Server, MariaDB and MongoDB.</div>
+ <h1><span>mhp</span> examples &amp; docs</h1>
+ <div class="tag">The live memory profiler for MySQL, Percona Server, MariaDB and MongoDB: example recordings, how it works and what it costs.</div>
  <button class="theme" id="theme"></button>
 </header>
 
-<h2>How it works</h2>
-<p class="lead">Where each number in mhp comes from, in one diagram.</p>
-<div class="grid">
- <a class="card" href="how-it-works.html">
-  <h3>How mhp collects memory profiling data</h3>
-  <p>libmhp samples allocations inside mysqld and hands them to mhp through a shared-memory ring; eBPF, page-fault
-  counting and <code>/proc</code> fill in from the kernel; for MongoDB, mhp reads tcmalloc's own samples. mhp then names
-  every stack, maps it to a sub-system and serves the UI.</p>
-  <div class="meta"><span>libmhp</span><span>eBPF</span><span>/proc</span><span>MongoDB</span><span class="hl">architecture</span></div>
- </a>
-</div>
+<nav class="tabs" aria-label="Sections">
+ <a id="tab-recordings" href="#recordings">Recordings <span>7</span></a>
+ <a id="tab-how-it-works" href="#how-it-works">How it works</a>
+ <a id="tab-overhead" href="#overhead">Overhead benchmark</a>
+</nav>
 
+<section id="recordings" aria-labelledby="tab-recordings">
 <h2>Offline copies</h2>
 <p class="lead">Each one is the whole mhp UI with everything it kept, in one file: select time ranges on the chart,
 explore flame graphs, callers and call trees, check the allocator's arenas and caches, or export reports. It runs mhp's own code as
-WebAssembly, so it needs no server. Files are 3.6–11 MB; give them a few seconds to load.</p>
+WebAssembly, so it needs no server. Files are 3–6 MB; give them a few seconds to load.</p>
 <div class="grid">
  <a class="card" href="reports/mhp-offline-ps9.7.2-airportdb-glibc.html">
   <h3>Percona Server 9.7 · airportdb · glibc</h3>
@@ -118,7 +125,23 @@ WebAssembly, so it needs no server. Files are 3.6–11 MB; give them a few secon
   <div class="meta"><span>PSMDB 8.3.17-5</span><span>mhp watch</span><span>tcmalloc samples</span><span>tcmalloc caches</span><span class="hl">memory leak</span></div>
  </a>
 </div>
+</section>
 
+<section id="how-it-works" aria-labelledby="tab-how-it-works">
+<h2>How it works</h2>
+<p class="lead">Where each number in mhp comes from, in one diagram.</p>
+<div class="grid">
+ <a class="card" href="how-it-works.html">
+  <h3>How mhp collects memory profiling data</h3>
+  <p>libmhp samples allocations inside mysqld and hands them to mhp through a shared-memory ring; eBPF, page-fault
+  counting and <code>/proc</code> fill in from the kernel; for MongoDB, mhp reads tcmalloc's own samples. mhp then names
+  every stack, maps it to a sub-system and serves the UI.</p>
+  <div class="meta"><span>libmhp</span><span>eBPF</span><span>/proc</span><span>MongoDB</span><span class="hl">architecture</span></div>
+ </a>
+</div>
+</section>
+
+<section id="overhead" aria-labelledby="tab-overhead">
 <h2>Overhead benchmark</h2>
 <p class="lead">The measurements behind the numbers in the <a href="https://github.com/PrzemekMalkowski/mhp#what-it-costs">README</a>.</p>
 <div class="grid">
@@ -129,6 +152,7 @@ WebAssembly, so it needs no server. Files are 3.6–11 MB; give them a few secon
   <div class="meta"><span>throughput</span><span>6 servers</span><span>every mode</span></div>
  </a>
 </div>
+</section>
 
 <footer>mhp is free software under the GNU GPL v3 ·
  <a href="https://github.com/PrzemekMalkowski/mhp">source on GitHub</a></footer>
@@ -138,6 +162,25 @@ WebAssembly, so it needs no server. Files are 3.6–11 MB; give them a few secon
 function lab(){b.textContent=r.dataset.theme==='dark'?'☀ light':'☾ dark'}lab();
 b.onclick=function(){var d=r.dataset.theme!=='dark';if(d)r.dataset.theme='dark';else delete r.dataset.theme;
 try{localStorage.setItem('mhp-theme',d?'dark':'light')}catch(e){}lab()}})();
+// Tabs: without JavaScript they are links to the sections, all shown. The open tab is in the URL (#overhead).
+(function(){
+var tabs=[].slice.call(document.querySelectorAll('.tabs a')),id=function(t){return t.hash.slice(1)};
+function show(h){
+ var on=tabs.filter(function(t){return id(t)===h})[0]||tabs[0];
+ tabs.forEach(function(t){var y=t===on;t.setAttribute('aria-selected',y);t.tabIndex=y?0:-1;
+  document.getElementById(id(t)).hidden=!y});
+ return on}
+function go(t){if(t.hash!==location.hash)history.pushState(null,'',t.hash);show(id(t))}
+document.querySelector('.tabs').setAttribute('role','tablist');
+document.querySelector('.wrap').classList.add('tabbed');
+tabs.forEach(function(t,i){
+ t.setAttribute('role','tab');t.setAttribute('aria-controls',id(t));document.getElementById(id(t)).setAttribute('role','tabpanel');
+ t.addEventListener('click',function(e){if(e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();go(t)});
+ t.addEventListener('keydown',function(e){var n=tabs.length,k={ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n,Home:0,End:n-1}[e.key];
+  if(e.key===' ')k=i;if(k===undefined)return;e.preventDefault();go(tabs[k]);tabs[k].focus()})});
+function sync(){show(location.hash.slice(1))}
+addEventListener('popstate',sync);addEventListener('hashchange',sync);sync();
+})();
 </script>
 </body>
 </html>

@@ -25,6 +25,7 @@
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <gnu/libc-version.h>
 #include <link.h>
 #include <malloc.h>
@@ -411,10 +412,14 @@ static void maybe_arenas(void)
 
 static void maybe_rescan(void);
 
+/* The last pointer sample() was given on this thread, counted or not: see the operators' samp_ case. */
+static TLS void *t_seen;
+
 static inline void sample(void *p, size_t n)
 {
 	if (!p || !on() || t_in)
 		return;
+	t_seen = p;
 	t_in = 1;
 	maybe_stats();
 	maybe_arenas();
@@ -456,7 +461,10 @@ static inline void unsample(void *p)
  * (t_boot), allocations of that thread come from boot_buf, which is never freed.
  *
  * Operator new/delete: when the allocator defines them (jemalloc, tcmalloc), the program's calls bind to ours
- * instead and are sampled here (samp_*), since the allocator's operators do not pass through malloc. When they
+ * instead and are sampled here (samp_*), since the allocator's operators do not pass through malloc. Except when
+ * they do: jemalloc's aligned new calls aligned_alloc through its PLT, which is ours and has sampled the pointer by
+ * the time it comes back (t_seen); it is not counted again. (Not a flag set around the call: a new that throws
+ * would leave it set.) When they
  * come from libstdc++ they are only forwarded: libstdc++ calls malloc, which is sampled. The forwarding keeps
  * its stack frame and records it in t_cxx_fp, so the caller of operator new stays in the stack even when libstdc++
  * is built without frame pointers (RHEL, Rocky; Ubuntu 24.04 has them): its operator new would otherwise hide the
@@ -693,15 +701,13 @@ static void *plain_new(size_t n, size_t al, int nothrow)
 	} \
 	void *name(size_t n, uintptr_t a, uintptr_t b) \
 	{ \
-		if (samp_##name) { \
-			void *p = real_##name(n, a, b); \
-			sample(p, n); \
-			return p; \
-		} \
 		uintptr_t prev = t_cxx_fp; /* forwarded: keep our frame and tell unwind() where it is */ \
 		t_cxx_fp = (uintptr_t)__builtin_frame_address(0); \
+		t_seen = NULL; \
 		void *p = real_##name(n, a, b); \
 		t_cxx_fp = prev; \
+		if (samp_##name && p != t_seen) \
+			sample(p, n); \
 		return p; \
 	}
 NEW_OPS(X)
@@ -1035,6 +1041,25 @@ static void child_after_fork(void)
 	H = NULL; /* the ring belongs to the parent */
 }
 
+/* Open the ring's file, empty. Its name is predictable and /dev/shm is writable by everyone, while mysqld often starts
+ * as root: a link or a file planted there must not make us overwrite something else, whatever fs.protected_symlinks
+ * says. Our own file is reused (exec keeps the pid: a collector may have it mapped already); anything else is
+ * replaced by a new one. */
+static int ring_file(const char *path)
+{
+	struct stat st;
+	int fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (fd >= 0) {
+		if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 &&
+		    (st.st_mode & 077) == 0 && ftruncate(fd, 0) == 0)
+			return fd;
+		close(fd);
+	}
+	if (unlink(path) != 0 && errno != ENOENT)
+		return -1;
+	return open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+}
+
 /* Create the ring. Called once: at start (preloaded) or by mhp_attach (injected, quiet: stderr is the target's). */
 static int ring_open(uint64_t nslots, int start, int quiet)
 {
@@ -1043,7 +1068,7 @@ static int ring_open(uint64_t nslots, int start, int quiet)
 	snprintf(path, sizeof path, "%s/mhp.%d", dir ? dir : "/dev/shm", (int)getpid());
 
 	size_t ringsz = MHP_HDR_SIZE + nslots * sizeof(struct mhp_ev) + MHP_AUX_SIZE;
-	int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	int fd = ring_file(path);
 	if (fd < 0 || ftruncate(fd, (off_t)ringsz) != 0) {
 		int e = errno;
 		if (!quiet)

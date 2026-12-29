@@ -15,6 +15,7 @@ import (
 //   - Cross-site requests: a form on another site can POST here without the browser asking first, but it cannot add
 //     a custom header (that needs a CORS preflight, which mhp never answers). The UI sends X-MHP on its POSTs, and a
 //     POST without it is refused.
+//   - Framing (a page that shows the UI in a frame and steers clicks onto it), and browsers guessing content types.
 func guard(h http.Handler, extra []string) http.Handler {
 	names := map[string]bool{"localhost": true}
 	if host, err := os.Hostname(); err == nil {
@@ -28,6 +29,8 @@ func guard(h http.Handler, extra []string) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !hostAllowed(r.Host, names) {
 			http.Error(w, "mhp: unknown host name "+r.Host+" (DNS rebinding guard); add it with -allow-host", http.StatusForbidden)
 			return

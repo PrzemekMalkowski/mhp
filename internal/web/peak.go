@@ -199,7 +199,11 @@ func (p *Peaks) take(ctx context.Context, kind string, t, rss, lim int64, reason
 
 func (p *Peaks) write(path string, snap []byte) error {
 	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	// a new file, not whatever is there: Dir can be a shared one like /tmp, where someone else can plant a link
+	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}

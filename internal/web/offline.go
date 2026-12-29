@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/PrzemekMalkowski/mhp/internal/agg"
+	"github.com/PrzemekMalkowski/mhp/internal/cols"
 	"github.com/PrzemekMalkowski/mhp/internal/live"
 	"github.com/PrzemekMalkowski/mhp/internal/sym"
 	"github.com/klauspost/compress/zstd"
@@ -18,7 +19,7 @@ import (
 // locations of the frames. The page runs this package compiled to WebAssembly (cmd/mhpwasm) on the restored
 // state, so every query gives the same answer as the live mhp.
 
-const snapshotVersion = 2 // 2: zstd instead of gzip (each page carries its own reader, so older pages still open)
+const snapshotVersion = 3 // 2: zstd instead of gzip; 3: by column (each page carries its own reader, so older pages still open)
 
 type Snapshot struct {
 	Version int
@@ -84,15 +85,37 @@ func (s *Server) finishSnapshot(sn *Snapshot, info map[string]any) (err error) {
 	return err
 }
 
-// Encode writes the snapshot as zstd-compressed gob. zstd's fastest level: the snapshot repeats itself from one tick
-// to the next over distances gzip's 32 KiB window cannot see, so it comes out 2-3x smaller than gzip -1 (more so
-// for long recordings) in about half the time. One encoder goroutine: copies are taken next to the traced process.
+// wire is what a snapshot is stored as: the parts that grow with the recording's length (view history, timeline) by
+// column, the rest as it is.
+type wire struct {
+	Snapshot // without History, Agg.Ticks and Agg.Entries
+	Views    cols.JSON
+	Packed   *agg.Packed
+}
+
+// Encode writes the snapshot as zstd-compressed gob, by column: 1.7 to 6 times smaller than the plain
+// structs, in about the same time, as zstd gets much less to read. One encoder goroutine: copies are taken
+// next to the traced process.
 func (sn *Snapshot) Encode(w io.Writer) error {
-	z, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	x := wire{Snapshot: *sn}
+	var err error
+	if x.Views, err = cols.SplitJSON(sn.History); err != nil {
+		return err
+	}
+	x.History = nil
+	if sn.Agg != nil {
+		if x.Packed, err = sn.Agg.Pack(); err != nil {
+			return err
+		}
+		a := *sn.Agg // not the caller's
+		a.Ticks, a.Entries = nil, nil
+		x.Agg = &a
+	}
+	z, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return err
 	}
-	if err := gob.NewEncoder(z).Encode(sn); err != nil {
+	if err := gob.NewEncoder(z).Encode(&x); err != nil {
 		z.Close()
 		return err
 	}
@@ -105,12 +128,24 @@ func DecodeSnapshot(r io.Reader) (*Snapshot, error) {
 		return nil, err
 	}
 	defer z.Close()
-	var sn Snapshot
-	if err := gob.NewDecoder(z).Decode(&sn); err != nil {
+	var x wire
+	if err := gob.NewDecoder(z).Decode(&x); err != nil {
 		return nil, err
 	}
+	sn := x.Snapshot
 	if sn.Version != snapshotVersion {
 		return nil, fmt.Errorf("snapshot version %d, this page reads %d", sn.Version, snapshotVersion)
+	}
+	if sn.History, err = x.Views.Join(); err != nil {
+		return nil, err
+	}
+	if x.Packed != nil {
+		if sn.Agg == nil { // gob leaves out an empty struct
+			sn.Agg = &agg.Dump{}
+		}
+		if err := sn.Agg.Unpack(x.Packed); err != nil {
+			return nil, err
+		}
 	}
 	return &sn, nil
 }

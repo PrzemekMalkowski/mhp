@@ -185,8 +185,8 @@ func (s *Source) Open(wait time.Duration) error {
 	}
 	s.slotSz = uint64(*s.u32(offSlotSz))
 	s.nslots = *s.u64(offNSlots)
-	if s.slotSz != track.SlotSize || uint64(len(s.mem)) < hdrSize+s.nslots*s.slotSz {
-		return fmt.Errorf("ring layout mismatch (slot %d)", s.slotSz)
+	if !layoutOK(uint64(len(s.mem)), s.slotSz, s.nslots) {
+		return fmt.Errorf("ring layout mismatch (slot %d, %d slots)", s.slotSz, s.nslots)
 	}
 	s.tr = track.New(s.PID, s.Sym)
 	s.tr.Area = s.Area
@@ -202,6 +202,20 @@ func (s *Source) Open(wait time.Duration) error {
 	}
 	atomic.StoreUint32(s.u32(offEnabled), 1)
 	return nil
+}
+
+// layoutOK checks the header's sizes against the mapping. The target writes the ring, and mhp usually runs as root:
+// what the header says is not trusted (nslots*slotSz could wrap around).
+func layoutOK(mapped, slotSz, nslots uint64) bool {
+	return slotSz == track.SlotSize && nslots > 0 && mapped > hdrSize && nslots <= (mapped-hdrSize)/slotSz
+}
+
+// aux is the ring's per-arena text, nil when the header places it outside the mapping.
+func aux(mem []byte, off, n uint64) []byte {
+	if size := uint64(len(mem)); off > size || n > size-off {
+		return nil
+	}
+	return mem[off : off+n]
 }
 
 // RequestArenas asks the target for fresh per-arena detail at the next poll (glibc malloc_info, jemalloc
@@ -288,9 +302,7 @@ func (s *Source) Run(ctx context.Context, out chan<- model.Tick) error {
 			if seq := atomic.LoadUint64(s.u64(offArSeq)); seq != seenArSeq && seq == arPending {
 				seenArSeq = seq
 				arCost = time.Duration(*s.u64(offArNs))
-				if n := *s.u64(offArLen); n > 0 {
-					off := *s.u64(offAuxOff)
-					b := s.mem[off : off+n]
+				if b := aux(s.mem, *s.u64(offAuxOff), *s.u64(offArLen)); len(b) > 0 {
 					st := ParseJemalloc(b)
 					if st == nil {
 						st, _ = ParseMallocInfo(b)

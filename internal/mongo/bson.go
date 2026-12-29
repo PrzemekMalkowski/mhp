@@ -178,6 +178,9 @@ func decodeValue(t byte, b []byte) (any, int, error) {
 		if err := need(4 + l); err != nil {
 			return nil, 0, err
 		}
+		if l < 1 { // it counts the closing NUL
+			return nil, 0, fmt.Errorf("string of length %d", l)
+		}
 		return string(b[4 : 4+l-1]), 4 + l, nil
 	case 0x03, 0x04: // document, array
 		if err := need(4); err != nil {
